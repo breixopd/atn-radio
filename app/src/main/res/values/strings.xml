@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ATN Radio</string>
+    <string name="station_name">The American Truth Network</string>
+    <string name="station_tagline">All the truth that’s fit to shout.</string>
+</resources>
