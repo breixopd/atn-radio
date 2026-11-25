@@ -6,7 +6,6 @@
         <item name="android:statusBarColor">@color/atn_black</item>
         <item name="android:navigationBarColor">@color/atn_black</item>
         <item name="android:windowLightStatusBar">false</item>
-        <item name="android:windowLightNavigationBar">false</item>
         <item name="android:windowActionModeOverlay">true</item>
     </style>
 </resources>
