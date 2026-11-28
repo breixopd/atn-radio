@@ -1,0 +1,14 @@
+{
+  "packs": [
+    {
+      "id": "pilot-2026-11",
+      "title": "Pilot: Parades, Power, and the Damn Tides",
+      "description": "A 3½-minute sample of The Truth with Buck Cannon, rendered offline with on-device Kokoro voices.",
+      "url": "https://git.breixopd.space/api/packages/brei-bcb22a9e/generic/atn-radio-packs/pilot-2026-11/pilot-2026-11.zip",
+      "sha256": "4e26e186588919dfb9ad1d20ed87b0201dbc2da8a3e3282694f50a2316333156",
+      "bytes": 7777769,
+      "showCount": 1,
+      "createdAt": "2026-11-28"
+    }
+  ]
+}
