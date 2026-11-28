@@ -114,13 +114,18 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
         )
     }
 
-    fun playFile(file: File, title: String, subtitle: String) {
+    fun playFile(
+        file: File,
+        title: String,
+        subtitle: String,
+        artist: String = "ATN Radio",
+    ) {
         play(
             PlayRequest(
                 mediaId = "file:${file.absolutePath}",
                 uri = Uri.fromFile(file).toString(),
                 title = title,
-                artist = "WKTT import",
+                artist = artist,
                 subtitle = subtitle,
             ),
         )

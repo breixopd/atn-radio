@@ -2,30 +2,75 @@
 
 **The American Truth Network** — a personal, satirical talk station for the car.
 
-ATN is an Android app that plays original talk-radio comedy through Bluetooth or AUX. It can generate fresh shows on the phone from your OpenAI key, pull live weather, scores and headlines, and import your own WKTT captures for local playback.
+ATN is an Android app that plays original talk-radio comedy through Bluetooth or AUX. It generates fresh shows on the phone from an OpenAI key, pulls live weather, scores and headlines, and imports your own WKTT captures for local playback.
 
 > All the truth that’s fit to shout.
 
 ## Status
 
-Early scaffold, building and installable:
+Working prototype, built and installable:
 
-- Native Android app (Kotlin, Jetpack Compose, Media3).
-- Foreground `MediaSessionService` for Bluetooth/AUX playback and steering-wheel controls.
-- 56-second original ATN demo, synthesized locally for pipeline testing.
-- Local audio import through the system file picker (WKTT captures stay on the device).
-- Station UI shell: Live, Library, Studio, Settings.
-- Generation engine and real-data modules are next; they need API keys.
+- Native Android app (Kotlin, Jetpack Compose, Media3), API 26+.
+- On-demand and background episode generation:
+  - Open-Meteo weather for the home city.
+  - ESPN public scoreboards for NFL, college football, NBA, NHL and MLB.
+  - Google News RSS headlines, with source links.
+  - OpenAI Responses API with a strict episode JSON schema.
+  - On-device Kokoro-82M through JokobeeTTS 1.1.0 (Apache-2.0, fully offline).
+  - Optional Azure Neural TTS adapter for the premium demo.
+  - 24 kHz mono WAV rendering into app-private storage.
+- Offline playback through a foreground `MediaSessionService`; Bluetooth/AUX and steering-wheel controls work through Media3.
+- Local audio import through the system file picker. WKTT captures stay on the device.
+- Public show packs: browse the Gitea-hosted index in **Library → Packs**, download a ZIP, verify its SHA-256 and install complete shows. Remove a pack to reclaim its space.
+- API keys encrypted with a non-exportable Android Keystore AES/GCM key.
+- Daily generation at 6:00 AM through WorkManager, with a notification when a show is ready.
+- Station UI: Live, Library, Studio, Settings.
 
-The demo voice is `espeak-ng`, not the final voice. It exists to prove the playback path.
+The 56-second starter demo still uses `espeak-ng`; generated shows use Kokoro or Azure.
+
+## First run
+
+1. Install the APK on the phone.
+2. Open **Settings → Voice → Download voice model**. The release APK downloads the 92 MB Kokoro weights once from the public Gitea package registry and verifies their SHA-256. Debug builds already bundle the model, so this step only appears when it is missing.
+3. Open **Settings → Script engine**, paste an OpenAI API key, keep `gpt-5.4-mini`, and save.
+4. Optional: under **Voice**, paste an Azure Speech key and region, then select Azure. Otherwise leave **On-device** selected.
+5. Set the home city, show length, explicit-language preference and live-data switches.
+6. Open **Studio → Generate show**. The first on-device run loads the Kokoro model, so give it a few minutes and keep the app open.
+7. Play the finished show from Studio or Live. Audio is local; Bluetooth/AUX works normally.
+
+The app asks for notification permission so background generation can report progress and completion. It does not need location permission; weather uses the home city.
+
+## Packs
+
+**Library → Packs** reads the public index at `packs/index.json` and lists ready-made shows. Each pack is a ZIP laid out as `shows/<show-id>/{meta.json,script.json,show.wav}`. The app checks the declared byte length and SHA-256, rejects unsafe paths and oversized archives, and copies complete shows into private storage. Removing a pack deletes only the shows it installed.
+
+The current pilot is a 3½-minute episode rendered offline with Kokoro:
+
+```text
+https://git.breixopd.space/api/packages/brei-bcb22a9e/generic/atn-radio-packs/pilot-2026-11/pilot-2026-11.zip
+```
+
+To publish a pack, generate a show, pull its directory from the device, then build and upload the ZIP:
+
+```bash
+python3 tools/make_pack.py \
+  --show /path/to/show \
+  --id my-pack-2026-12 \
+  --title "My Pack" \
+  --description "Two clean episodes." \
+  --url https://git.example/api/packages/owner/generic/atn-radio-packs/my-pack-2026-12/my-pack-2026-12.zip \
+  --out /tmp/packs
+```
+
+Upload the ZIP as a Gitea generic package, add the printed entry to `packs/index.json`, and commit it. The app trusts the index, so review every pack before publishing; a pack can contain any audio the index points at.
 
 ## Build
 
 Requirements:
 
 - JDK 17 or newer (JDK 21 tested)
-- Android SDK platform 35 and build-tools 35.0.0
-- Android device with API 26+
+- Android SDK platform 35, build-tools 35.0.0 and platform-tools
+- Android device or emulator with API 26+
 
 ```bash
 export ANDROID_HOME=/path/to/android-sdk
@@ -33,18 +78,54 @@ export ANDROID_HOME=/path/to/android-sdk
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-The debug APK is self-signed and suitable for sideloading. Release signing will be added before distributing outside this device.
+The debug APK is self-signed and suitable for sideloading. It is large (~205 MB) because it contains four ONNX Runtime ABIs plus the bundled Kokoro model and voices.
 
-## Architecture in one paragraph
+### Release APK
 
-The phone is the studio. A background producer pulls RSS headlines, Open-Meteo weather and ESPN scoreboards, builds a fact sheet, asks the OpenAI API for a structured script, synthesizes voices through an adapter (Azure Neural TTS, on-device Kokoro/Piper, or Android TTS), and caches the assembled show. Playback is local through Media3, so the car never waits on a model or a tunnel. Gitea hosts the public repo and optional ready-made packs; it is not required for daily playback.
+The signed 0.1.0 APK is published as a public Gitea generic package:
+
+```text
+https://git.breixopd.space/api/packages/brei-bcb22a9e/generic/atn-radio-app/0.1.0/atn-radio-0.1.0.apk
+```
+
+Download it on the phone and open it with the system installer. The release build ships arm64-v8a only and omits the 92 MB Kokoro weights, so the APK is about 82 MB. The weights download once on first use from the public Gitea generic package `atn-radio-model/1.1.0` and are checked against a pinned SHA-256. It is signed when a keystore properties file exists at `~/.config/atn/keystore.properties` (or the path in `ATN_KEYSTORE_PROPERTIES`):
+
+```properties
+storeFile=/absolute/path/to/atn-release.jks
+storePassword=…
+keyAlias=atn
+keyPassword=…
+```
+
+```bash
+./gradlew assembleRelease
+# app/build/outputs/apk/release/app-release.apk
+```
+
+Keep the keystore and properties file outside the repository; both are ignored by `.gitignore`. Without them Gradle produces an unsigned release APK.
+
+## Cost
+
+- OpenAI scripts: roughly $0.01–0.03 per episode with `gpt-5.4-mini` at current usage.
+- On-device Kokoro: free, no network.
+- Azure Neural TTS: F0 includes 0.5M neural characters per month. A 4-minute episode is roughly 6,000 characters.
+- Weather, scores, headlines, hosting: free public endpoints and the existing Gitea server.
+- No server, database or subscription is required.
+
+## Test harness
+
+The debug build contains `DebugPipelineActivity`, a headless-ish pipeline test that seeds a key, generates a show and logs progress, timings and the output path under the `ATN_TEST` logcat tag. See [docs/TESTING.md](docs/TESTING.md).
+
+## Architecture
+
+The phone is the studio. A background producer pulls headlines, weather and scores, builds a fact sheet, asks the OpenAI API for a structured script, synthesizes voices through an adapter, and caches the assembled show. Playback is local through Media3, so the car never waits on a model or a tunnel. Gitea hosts the public repo and optional ready-made packs; it is not required for daily playback.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/CONTENT-POLICY.md](docs/CONTENT-POLICY.md).
 
 ## Secrets
 
-Never commit API keys. The app stores user-entered keys in Android Keystore-backed encrypted storage. The build machine uses `~/.config/atn/secrets.env` with mode `600`, which is outside the repository.
+Never commit API keys. The app stores user-entered keys in Android Keystore-backed encrypted storage. The build machine uses `~/.config/atn/secrets.env` with mode `600`, outside the repository. The debug test activity accepts a key through an intent extra; use it only on a test device.
 
 ## License
 
-Original ATN content and code are private until a license is chosen. WKTT audio is not included; the app only plays captures the user supplies.
+MIT. WKTT audio is not included; the app only plays captures the user supplies. ATN characters and scripts are original satire.

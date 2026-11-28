@@ -51,16 +51,17 @@ WKTT is a fictional station from *Grand Theft Auto IV*. Its broadcast audio is c
 
 ATN copies the **format** of talk radio—hosts, callers, ads, news breaks, station IDs—not WKTT’s scripts, voices or characters.
 
-## Standards pass
+## Enforcement today
 
-Every generated script goes through:
+The current pipeline is prompt-enforced, not moderated after the fact:
 
-1. **Fact check** — unsupported real-world claims are removed or routed to Buck as an obvious lie.
-2. **Moderation** — OpenAI moderation plus local hard-stop rules.
-3. **Legal smell test** — real-person claims, defamation, medical/legal advice.
-4. **Taste test** — is the joke actually funny, or just cruel?
+1. The brief contains only the headlines, weather and scores the app fetched, with source links.
+2. The OpenAI system prompt forbids slurs, hate, threats, sexual content involving minors, recent mass-casualty jokes and fabricated claims about real people, and requires the Standards Department to correct one of Buck's claims.
+3. The script schema limits segment kinds and voice roles, and the app records the sources the model says it used.
 
-A failed script is regenerated, not bleeped. If a cloud voice refuses a line, the line goes to an on-device voice; the show does not switch to a censored mix unless the user asks for one.
+This is a strong instruction set, not a guarantee. A post-generation QA pass is planned: it will scan the script for the hard stops, drop or regenerate offending segments, verify that claims trace to the brief, and attach a rating. Until that exists, generated audio is unreviewed satire for personal listening; do not publish it.
+
+If a cloud voice mangles or refuses a line, the app currently surfaces the error. Per-line fallback to an on-device voice is planned.
 
 ## Rating
 

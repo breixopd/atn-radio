@@ -1,0 +1,218 @@
+package space.breixopd.atn.show
+
+import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import space.breixopd.atn.data.AtnSettings
+import space.breixopd.atn.data.GeneratedScript
+import space.breixopd.atn.data.ScriptSegment
+import space.breixopd.atn.data.ShowBrief
+import space.breixopd.atn.data.TtsEngine
+import space.breixopd.atn.net.NewsClient
+import space.breixopd.atn.net.OpenAiScriptClient
+import space.breixopd.atn.net.SportsClient
+import space.breixopd.atn.net.WeatherClient
+import space.breixopd.atn.tts.AzureVoiceEngine
+import space.breixopd.atn.tts.DeviceVoiceEngine
+import space.breixopd.atn.tts.VoiceEngine
+import space.breixopd.atn.tts.VoiceRole
+import space.breixopd.atn.tts.WavStreamWriter
+import java.io.File
+import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+data class GenerationProgress(
+    val active: Boolean = false,
+    val stage: String = "",
+    val detail: String = "",
+    val percent: Float = 0f,
+    val error: String? = null,
+)
+
+class ShowGenerator(private val context: Context) {
+
+    private val showStore = ShowStore(context)
+
+    suspend fun generate(
+        settings: AtnSettings,
+        onProgress: (GenerationProgress) -> Unit,
+    ): GeneratedShow {
+        if (settings.ttsEngine == TtsEngine.AZURE && !settings.hasAzure) {
+            throw IOException("Azure is selected but the Speech key or region is missing.")
+        }
+
+        val script = writeScript(settings, onProgress)
+
+        onProgress(
+            GenerationProgress(
+                active = true,
+                stage = "Casting voices",
+                detail = "${script.segments.size} segments · ${settings.ttsEngine.displayName}",
+                percent = 0.26f,
+            ),
+        )
+
+        val engine = when {
+            settings.ttsEngine == TtsEngine.AZURE ->
+                AzureVoiceEngine(settings.azureKey, settings.azureRegion)
+            else -> DeviceVoiceEngine(context)
+        }
+
+        val temp = File(context.cacheDir, "atn-render-${System.currentTimeMillis()}.wav")
+        return try {
+            render(script, engine, temp) { index, segment, total ->
+                onProgress(
+                    GenerationProgress(
+                        active = true,
+                        stage = "Voicing segment ${index + 1} of $total",
+                        detail = "${segment.speaker}: ${segment.text.take(90)}",
+                        percent = 0.26f + 0.70f * (index.toFloat() / total.toFloat()),
+                    ),
+                )
+            }
+
+            onProgress(
+                GenerationProgress(
+                    active = true,
+                    stage = "Mastering the episode",
+                    detail = engine.label,
+                    percent = 0.98f,
+                ),
+            )
+
+            val show = showStore.save(script, temp, engine.label)
+            onProgress(
+                GenerationProgress(
+                    active = false,
+                    stage = "Ready",
+                    detail = show.meta.title,
+                    percent = 1f,
+                ),
+            )
+            show
+        } catch (error: Exception) {
+            temp.delete()
+            onProgress(
+                GenerationProgress(
+                    active = false,
+                    stage = "Generation failed",
+                    error = error.message ?: error::class.simpleName,
+                ),
+            )
+            throw error
+        } finally {
+            engine.close()
+        }
+    }
+
+    /** Script stage only, shared with the debug harness for fast prompt and length checks. */
+    internal suspend fun writeScript(
+        settings: AtnSettings,
+        onProgress: (GenerationProgress) -> Unit,
+    ): GeneratedScript {
+        if (!settings.hasOpenAiKey) {
+            throw IOException("Add an OpenAI API key in Settings before generating a show.")
+        }
+
+        onProgress(GenerationProgress(active = true, stage = "Gathering live data", percent = 0.02f))
+
+        val brief = coroutineScope {
+            val weather = async {
+                if (!settings.liveWeather) null
+                else runCatching { WeatherClient().fetch(settings.homeCity) }.getOrNull()
+            }
+            val scores = async {
+                if (!settings.liveSports) emptyList()
+                else runCatching { SportsClient().fetch() }.getOrDefault(emptyList())
+            }
+            val headlines = async {
+                if (!settings.liveNews) emptyList()
+                else runCatching { NewsClient().fetch(settings.homeCity) }.getOrDefault(emptyList())
+            }
+            val weatherReport = weather.await()
+            ShowBrief(
+                generatedAt = SimpleDateFormat(
+                    "EEEE, MMMM d, yyyy 'at' h:mm a",
+                    Locale.US,
+                ).format(Date()),
+                place = weatherReport?.place ?: settings.homeCity,
+                weather = weatherReport,
+                scores = scores.await(),
+                headlines = headlines.await(),
+            )
+        }
+
+        onProgress(
+            GenerationProgress(
+                active = true,
+                stage = "Writing the script",
+                detail = "${brief.headlines.size} headlines · ${brief.scores.size} scores",
+                percent = 0.10f,
+            ),
+        )
+
+        val script = OpenAiScriptClient(settings.openAiKey, settings.openAiModel)
+            .writeScript(brief, settings.showMinutes, settings.explicitLanguage)
+
+        val words = script.segments.sumOf { Regex("\\S+").findAll(it.text).count() }
+        val estimatedMinutes = String.format(Locale.US, "%.1f", words / 143.0)
+        onProgress(
+            GenerationProgress(
+                active = true,
+                stage = "Script ready",
+                detail = "${script.segments.size} segments · $words words · ~$estimatedMinutes min",
+                percent = 0.25f,
+            ),
+        )
+        return script
+    }
+
+    private suspend fun render(
+        script: GeneratedScript,
+        engine: VoiceEngine,
+        output: File,
+        onSegment: (Int, ScriptSegment, Int) -> Unit,
+    ) = withContext(Dispatchers.IO) {
+        WavStreamWriter(output).use { writer ->
+            writer.silence(350)
+            script.segments.forEachIndexed { index, segment ->
+                onSegment(index, segment, script.segments.size)
+                val text = segment.text.trim()
+                if (text.isNotEmpty()) {
+                    val samples = try {
+                        engine.synthesize(text, VoiceRole.fromKey(segment.voice), segment.speed)
+                    } catch (error: Exception) {
+                        throw IOException(
+                            "Voice failed on segment ${index + 1} (${segment.speaker}): ${error.message}",
+                            error,
+                        )
+                    }
+                    writer.append(samples)
+                }
+                val last = index == script.segments.lastIndex
+                writer.silence(gapAfter(segment.kind, last))
+            }
+        }
+    }
+
+    private fun gapAfter(kind: String, last: Boolean): Int = when {
+        last -> 900
+        kind == "station_id" -> 450
+        kind == "cold_open" -> 500
+        kind == "ad" -> 550
+        kind == "caller" -> 350
+        kind == "standards" -> 450
+        kind == "close" -> 900
+        else -> 300
+    }
+}
+
+private val TtsEngine.displayName: String
+    get() = when (this) {
+        TtsEngine.DEVICE -> "On-device Kokoro"
+        TtsEngine.AZURE -> "Azure Neural TTS"
+    }

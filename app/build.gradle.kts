@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -9,6 +11,14 @@ android {
     namespace = "space.breixopd.atn"
     compileSdk = 35
 
+    val keystoreProperties = Properties().apply {
+        val path = System.getenv("ATN_KEYSTORE_PROPERTIES")
+            ?: "${System.getProperty("user.home")}/.config/atn/keystore.properties"
+        val file = file(path)
+        if (file.exists()) file.inputStream().use { load(it) }
+    }
+    val hasReleaseKey = keystoreProperties.getProperty("storeFile") != null
+
     defaultConfig {
         applicationId = "space.breixopd.atn"
         minSdk = 26
@@ -19,6 +29,17 @@ android {
         vectorDrawables.useSupportLibrary = true
     }
 
+    signingConfigs {
+        if (hasReleaseKey) {
+            create("release") {
+                storeFile = file(keystoreProperties.getProperty("storeFile"))
+                storePassword = keystoreProperties.getProperty("storePassword")
+                keyAlias = keystoreProperties.getProperty("keyAlias")
+                keyPassword = keystoreProperties.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
@@ -26,6 +47,11 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
+            // Phones are arm64; shipping one ABI keeps the APK near 50 MB.
+            ndk { abiFilters += "arm64-v8a" }
+            if (hasReleaseKey) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 
@@ -45,6 +71,18 @@ android {
 
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
+    }
+}
+
+// The Jokobee AAR bundles the 92 MB Kokoro model. Debug keeps it for zero-setup testing;
+// release downloads the same model once into filesDir, so strip the AAR copy from the APK.
+tasks.matching { it.name == "mergeReleaseAssets" }.configureEach {
+    doLast {
+        val merged = layout.buildDirectory
+            .dir("intermediates/assets/release/mergeReleaseAssets")
+            .get()
+            .asFile
+        merged.resolve("kokoro/model_quantized.onnx").delete()
     }
 }
 
@@ -72,11 +110,14 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.androidx.concurrent.futures.ktx)
+    implementation(libs.jokobee.tts)
+    implementation(libs.okhttp)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
 
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
+    androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)

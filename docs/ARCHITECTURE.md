@@ -61,36 +61,40 @@ ESPN ──────> scoreboard ───┘                         │
 
 ### 2. Script generator
 
-- OpenAI Responses API with a structured JSON schema.
-- Two passes: writers’ room (candidate jokes) and showrunner (select, order, trim).
-- Output: segments with speaker, text, delivery notes, SFX cues, music cues and estimated duration.
-- The Standards Department is a scripted character, not a moderation afterthought: it corrects Buck’s false claims inside the show.
+- OpenAI Responses API with a structured JSON schema (`text.format` = `json_schema`, strict).
+- One call produces a complete episode: station ID, cold open, news/monologue blocks, weather, sports, callers, a fictional ad, a Standards Department correction and a close.
+- Output: title, segments (kind, speaker, text, voice role, speed) and the sources actually used.
+- The prompt enforces a hard word budget, accurate headline use and the content hard stops. The Standards Department is a scripted character, not a moderation afterthought: it corrects one of Buck’s claims inside the show.
+- Speech is calibrated at about 143 words per minute. A draft below 92% of the target gets up to two expansion passes; a draft over the hard limit gets a compression pass and a deterministic trim.
+- Slots of 18 minutes or more are produced as two acts with disjoint headline sets and merged with a station transition. One completion reliably caps out around 17 minutes, so the two-act path is what makes a 20-minute show land at 19.6.
+- A separate moderation pass is not part of the current pipeline; the hard stops live in the system prompt and are reviewed in [CONTENT-POLICY.md](CONTENT-POLICY.md).
 
-### 3. Standards pass
+### 3. Content guardrails
 
-- OpenAI moderation as an advisory signal.
-- Hard rules in code: no slurs, no sexual content involving minors, no threats, no fabricated crimes about real people, no jokes about recent mass-casualty events.
-- Every real-world claim must trace to a fact in the brief.
+- No slurs, hate speech, threats, sexual content involving minors, sexual violence or jokes about recent mass-casualty events.
+- No fabricated crimes, quotes or damaging claims about real people. Real public figures appear only in clearly hyperbolic opinion; for damaging claims the script uses fictional officials or institutions.
+- Every real-world claim must trace to a fact in the brief. Headlines are attributed by outlet.
+- Profanity is allowed in explicit mode; the app never bleeps or self-censors.
 
 ### 4. Voice adapters
 
 | Adapter | Use | Cost | Notes |
 |---|---|---|---|
-| Azure Neural TTS | Main cast, broadcast quality | F0 free tier; $15/1M chars after | Test profanity behavior early |
-| Kokoro 82M (ONNX) | On-device fallback, explicit lines, offline | Free | ~50 voices, good quality, CPU |
-| Piper | Low-end devices, short drops | Free | Smaller/faster, more robotic |
-| Android TTS | Last-resort offline | Free | Device-dependent |
+| Azure Neural TTS | Main cast, broadcast quality | F0 free tier; $15/1M chars after | Test profanity behavior before relying on it |
+| Kokoro-82M via JokobeeTTS | Default on-device engine, offline | Free | 92 MB model + 38 voices, 24 kHz, CPU |
+| Piper / Android TTS | Future low-end fallback | Free | Not implemented yet |
 
-The app talks to an interface, so a voice can be swapped without changing the script format. Cache synthesized lines by hash of voice + style + text.
+The app talks to a `VoiceEngine` interface, so a voice can be swapped without changing the script format. Kokoro is loaded lazily once per generation; Azure uses the REST API with 24 kHz 16-bit mono PCM output.
+
+JokobeeTTS 1.1.0 ships a 92 MB quantized model inside its AAR. Its default `Tts.create(context)` reads that asset into a Java byte array, which overflows a normal Android heap. The app copies the asset to `filesDir/kokoro/` once and opens it with `Tts.create(context, env, path)`, so ONNX Runtime maps the weights natively. The path-based factory does not install the voice catalog, so the app assigns `VoiceCatalog.official(context)` explicitly. Synthesis uses a primitive float buffer instead of `ArrayList<Float>`; boxing would cost roughly 16 bytes per sample.
+
+The debug APK bundles the weights so emulator tests are self-contained. The arm64 release APK omits them to stay well under Gitea/Cloudflare's 100 MB request limit; on first use it downloads `model_quantized.onnx` from the public `atn-radio-model` generic package, checks the pinned SHA-256 and only then moves it into `filesDir/kokoro/`. The download has its own 15-minute call timeout instead of the 75-second API timeout.
 
 ### 5. Assembly
 
-- Decode voice lines to PCM.
-- Insert silence, SFX, music beds and ducking.
-- Encode a segment or a full show to AAC/MP3.
-- Write a manifest with segments, timings, sources and content rating.
-
-For the first release, assembly can be a simple offline mixer; the playout engine only needs finished segment files.
+- Voice lines are appended into a streaming 24 kHz mono 16-bit WAV with short silences between segments.
+- The WAV and script JSON are moved into `filesDir/shows/<id>/` and listed by `ShowStore`.
+- Music beds, SFX, ducking and AAC/MP3 export are future work. The playout engine only needs the finished local file.
 
 ### 6. Playout
 
@@ -98,6 +102,15 @@ For the first release, assembly can be a simple offline mixer; the playout engin
 - Bluetooth metadata, play/pause, next/previous, steering-wheel controls.
 - Optional “live” mode stitches a rundown and refreshes weather/scores at boundaries.
 - Downloads and imports are ordinary media items with artwork and metadata.
+
+### 7. Packs
+
+- `packs/index.json` in the repo lists id, title, description, public ZIP URL, byte length, SHA-256 and show count.
+- The app fetches the index, downloads the ZIP with progress, checks length and SHA-256, then unzips in a cache directory.
+- ZIP entries are canonicalized; paths outside the pack root, more than 2,000 entries or more than 500 MB uncompressed are rejected.
+- Each complete `shows/<id>/` directory is copied into private storage and tagged with `packId` in `meta.json`. Existing show IDs are left untouched.
+- Removing a pack deletes only shows with that `packId`.
+- Packs are published as Gitea generic packages because release attachments reject `.apk` and Cloudflare caps request bodies at 100 MB. The pilot pack is 7.5 MB.
 
 ## Data model
 
@@ -111,6 +124,7 @@ Show
 Episode
   id, showId, title, createdAt, durationMs, explicit, source
   manifestPath, audioPath, sources[]
+  packId (optional, set when installed from a public pack)
 
 Segment
   id, kind (monologue|caller|ad|news|weather|sports|id|standards)
@@ -156,10 +170,10 @@ If a daily 30-minute show exceeds the Azure free tier, the overage is about $3�
 ## Roadmap
 
 1. Scaffold, playback, WKTT import, demo. **Done.**
-2. Encrypted settings, OpenAI script generation, script preview.
-3. TTS smoke test: Azure vs. on-device, explicit sample.
-4. Weather + scores + RSS brief builder.
-5. Full episode generation and local mixing.
-6. Daily producer (WorkManager), notifications, storage cleanup.
-7. Gitea pack downloader and release pipeline.
-8. Pilot pack and car testing.
+2. Encrypted settings, OpenAI script generation, strict schema. **Done.**
+3. On-device Kokoro smoke test and full episode rendering. **Done.**
+4. Weather + scores + RSS brief builder. **Done.**
+5. Full episode generation and local WAV assembly. **Done; mix/SFX pending.**
+6. Daily producer (WorkManager), notifications, storage cleanup. **Done; cleanup pending.**
+7. Gitea pack downloader and release pipeline. **Done; more packs pending.**
+8. Azure voice comparison, arm64 release APK, pilot pack and car testing. **Release APK and pilot pack done; Azure and car testing blocked.**
