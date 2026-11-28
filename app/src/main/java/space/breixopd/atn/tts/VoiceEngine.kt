@@ -79,7 +79,7 @@ class DeviceVoiceEngine(private val context: Context) : VoiceEngine {
             ) ?: error("No English Kokoro voice is installed.")
 
         val chunks = splitForSpeech(text)
-        val output = FloatSamples(chunks.size * 24_000)
+        val output = if (chunks.size > 1) FloatSamples(chunks.size * ATN_SAMPLE_RATE) else null
         chunks.forEachIndexed { index, chunk ->
             val started = System.currentTimeMillis()
             val samples = withContext(Dispatchers.Default) {
@@ -90,10 +90,11 @@ class DeviceVoiceEngine(private val context: Context) : VoiceEngine {
                 "chunk ${index + 1}/${chunks.size} ${chunk.length} chars -> " +
                     "${samples.size} samples in ${System.currentTimeMillis() - started} ms",
             )
+            if (output == null) return normalizeSpeechInPlace(samples)
             output.append(samples)
             if (index != chunks.lastIndex) output.silence(ATN_SAMPLE_RATE * 140 / 1000)
         }
-        return normalizeForSpeech(output.toFloatArray())
+        return normalizeSpeechInPlace(output?.toFloatArray() ?: FloatArray(0))
     }
 
     override fun close() = Unit
@@ -211,13 +212,16 @@ class AzureVoiceEngine(
                 throw IOException("Use the Azure region identifier (such as eastus), not an endpoint URL.")
             }
             val chunks = splitForSpeech(text, maxChars = 1_600)
+            if (chunks.size == 1) {
+                return@withContext normalizeSpeechInPlace(requestChunk(chunks.single(), role, speed))
+            }
             val output = FloatSamples(chunks.size * 24_000)
             chunks.forEachIndexed { index, chunk ->
                 ensureActive()
                 output.append(requestChunk(chunk, role, speed))
                 if (index != chunks.lastIndex) output.silence(ATN_SAMPLE_RATE * 140 / 1000)
             }
-            normalizeForSpeech(output.toFloatArray())
+            normalizeSpeechInPlace(output.toFloatArray())
         }
 
     private fun requestChunk(text: String, role: VoiceRole, speed: Float): FloatArray {

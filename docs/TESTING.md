@@ -56,6 +56,10 @@ The subsequent single-session Kokoro change produced the same 791,400 PCM sample
 as 0.1.1 in the matched emulator preview. One observed cold load was 8.59 s vs.
 9.18 s for 0.1.1, which is insufficient to claim a consistent wall-clock speedup.
 A fresh download also installed all 92,361,116 bytes after the streaming hash check.
+Reusing audio buffers and normalizing in place kept the matched WAV byte-for-byte
+identical. On the 540 × 960 emulator, Studio showed **Generate show** before the
+Control Room without scrolling. The test device already had an OpenAI key; the
+missing-setup and cancellation paths still need an interactive check.
 
 ## Emulator smoke test
 
@@ -124,8 +128,12 @@ A successful run logs `MODEL DONE` with `92361116 bytes installed=true`. The har
 
 ## UI and playback
 
-1. Open the app, go to **Studio**, confirm the saved key and settings.
+1. Open **Studio** without setup and check that the primary button opens Settings.
+   Verify the message identifies the missing key, model, or Azure configuration.
 2. Generate a show; the progress card should advance through live data, script, casting and mastering.
+   On a separate run, tap **Stop generation** and verify that Studio returns to its
+   idle state without publishing partial audio. A request already in flight may
+   finish before it stops.
 3. Play the finished show. Lock the screen and confirm playback continues.
 4. Connect a Bluetooth speaker or car head unit and test play/pause and steering-wheel controls.
 5. Import a small local audio file in **Library** and play it.

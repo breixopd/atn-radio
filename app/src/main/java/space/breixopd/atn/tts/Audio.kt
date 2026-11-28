@@ -51,6 +51,8 @@ class WavStreamWriter(
 ) : Closeable {
 
     private val out: RandomAccessFile
+    private val pcmBuffer = ByteArray(32_768)
+    private val zeros = ByteArray(4096)
     private var dataBytes = 0L
     private var closed = false
 
@@ -63,17 +65,16 @@ class WavStreamWriter(
 
     fun append(samples: FloatArray) {
         if (samples.isEmpty()) return
-        val buffer = ByteArray(minOf(samples.size, 16_384) * 2)
         var offset = 0
         while (offset < samples.size) {
-            val count = minOf(samples.size - offset, buffer.size / 2)
+            val count = minOf(samples.size - offset, pcmBuffer.size / 2)
             var index = 0
             for (i in 0 until count) {
                 val value = (samples[offset + i].coerceIn(-1f, 1f) * 32767f).roundToInt()
-                buffer[index++] = (value and 0xFF).toByte()
-                buffer[index++] = ((value shr 8) and 0xFF).toByte()
+                pcmBuffer[index++] = (value and 0xFF).toByte()
+                pcmBuffer[index++] = ((value shr 8) and 0xFF).toByte()
             }
-            out.write(buffer, 0, count * 2)
+            out.write(pcmBuffer, 0, count * 2)
             dataBytes += count * 2L
             offset += count
         }
@@ -82,7 +83,6 @@ class WavStreamWriter(
     fun silence(milliseconds: Int) {
         if (milliseconds <= 0) return
         var remaining = (sampleRate.toLong() * milliseconds / 1000L).toInt()
-        val zeros = ByteArray(4096)
         while (remaining > 0) {
             val count = minOf(remaining, zeros.size / 2)
             out.write(zeros, 0, count * 2)
@@ -193,7 +193,8 @@ fun readWavSamples(bytes: ByteArray): PcmAudio {
     return PcmAudio(samples, sampleRate)
 }
 
-fun normalizeForSpeech(samples: FloatArray, targetPeak: Float = 0.86f): FloatArray {
+/** Takes ownership of the rendered PCM and normalizes it in place. */
+internal fun normalizeSpeechInPlace(samples: FloatArray, targetPeak: Float = 0.86f): FloatArray {
     if (samples.isEmpty()) return samples
     var peak = 0f
     for (sample in samples) peak = max(peak, abs(sample))
@@ -201,15 +202,14 @@ fun normalizeForSpeech(samples: FloatArray, targetPeak: Float = 0.86f): FloatArr
 
     val gain = (targetPeak / peak).coerceAtMost(6f)
     val fade = minOf((ATN_SAMPLE_RATE * 0.008f).toInt(), samples.size / 4)
-    val output = FloatArray(samples.size)
     for (index in samples.indices) {
         var value = samples[index] * gain
         if (index < fade) value *= index.toFloat() / fade
         val tail = samples.size - 1 - index
         if (tail < fade) value *= tail.toFloat() / fade
-        output[index] = value.coerceIn(-0.98f, 0.98f)
+        samples[index] = value.coerceIn(-0.98f, 0.98f)
     }
-    return output
+    return samples
 }
 
 private fun littleEndianInt(bytes: ByteArray, offset: Int): Int =

@@ -1,6 +1,8 @@
 package space.breixopd.atn.net
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.decodeFromString
@@ -198,7 +200,7 @@ class OpenAiScriptClient(
      * Long slots need more material than one draft usually contains. Expand with the same
      * brief, then let the compressor and word-limit trim handle any overshoot.
      */
-    private fun expand(
+    private suspend fun expand(
         script: GeneratedScript,
         briefPrompt: String,
         targetWords: Int,
@@ -249,7 +251,7 @@ class OpenAiScriptClient(
      * The model treats word budgets as suggestions. If the first draft is long, ask for a
      * compression pass with the same schema, then trim deterministically as a last resort.
      */
-    private fun compress(script: GeneratedScript, hardLimit: Int): GeneratedScript {
+    private suspend fun compress(script: GeneratedScript, hardLimit: Int): GeneratedScript {
         val payload = buildJsonObject {
             put("model", model)
             put("instructions", EDITOR_PROMPT)
@@ -329,7 +331,8 @@ class OpenAiScriptClient(
         return script.copy(segments = segments.filter { it.text.isNotBlank() })
     }
 
-    private fun call(payload: JsonObject): String {
+    private suspend fun call(payload: JsonObject): String {
+        currentCoroutineContext().ensureActive()
         val request = Request.Builder()
             .url(ENDPOINT)
             .header("Authorization", "Bearer $apiKey")

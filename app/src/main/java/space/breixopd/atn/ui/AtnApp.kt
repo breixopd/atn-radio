@@ -74,6 +74,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import space.breixopd.atn.BuildConfig
 import space.breixopd.atn.data.AtnSettings
 import space.breixopd.atn.data.TtsEngine
 import space.breixopd.atn.data.VoiceModelState
@@ -125,6 +126,7 @@ fun AtnApp() {
     val studioViewModel: StudioViewModel = viewModel()
     val studioSettings by studioViewModel.settings.collectAsState()
     val generation by studioViewModel.progress.collectAsState()
+    val stoppingGeneration by studioViewModel.stopping.collectAsState()
     val generatedShows by studioViewModel.shows.collectAsState()
 
     val settingsViewModel: SettingsViewModel = viewModel()
@@ -221,9 +223,12 @@ fun AtnApp() {
             composable("studio") {
                 StudioScreen(
                     settings = studioSettings,
+                    modelAvailable = modelState.installed || BuildConfig.DEBUG,
                     progress = generation,
+                    stopping = stoppingGeneration,
                     shows = generatedShows,
                     onGenerate = studioViewModel::generate,
+                    onStop = studioViewModel::stopGeneration,
                     onDelete = studioViewModel::delete,
                     onPlay = { show ->
                         playbackViewModel.playFile(
@@ -871,9 +876,12 @@ private fun formatBytes(bytes: Long): String {
 @Composable
 private fun StudioScreen(
     settings: AtnSettings,
+    modelAvailable: Boolean,
     progress: GenerationProgress,
+    stopping: Boolean,
     shows: List<GeneratedShow>,
     onGenerate: () -> Unit,
+    onStop: () -> Unit,
     onDelete: (GeneratedShow) -> Unit,
     onPlay: (GeneratedShow) -> Unit,
     onRefresh: () -> Unit,
@@ -889,23 +897,20 @@ private fun StudioScreen(
     ) {
         item {
             Text("STUDIO", style = MaterialTheme.typography.displayLarge, color = AtnCream)
-            Spacer(Modifier.height(6.dp))
-            Text(
-                "Build a fresh show on the phone. No server, no waiting for a pack.",
-                style = MaterialTheme.typography.bodyLarge,
-                color = AtnMuted,
-            )
         }
-        item { ControlRoomCard(settings) }
         item {
             GenerateCard(
                 settings = settings,
+                modelAvailable = modelAvailable,
                 progress = progress,
+                stopping = stopping,
                 onGenerate = onGenerate,
+                onStop = onStop,
                 onDismissError = onDismissError,
                 onOpenSettings = onOpenSettings,
             )
         }
+        item { ControlRoomCard(settings) }
         item { SectionLabel("RECENT SHOWS") }
         if (shows.isEmpty()) {
             item { EmptyStudioCard() }
@@ -986,11 +991,22 @@ private fun SettingRow(label: String, value: String) {
 @Composable
 private fun GenerateCard(
     settings: AtnSettings,
+    modelAvailable: Boolean,
     progress: GenerationProgress,
+    stopping: Boolean,
     onGenerate: () -> Unit,
+    onStop: () -> Unit,
     onDismissError: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
+    val setupMessage = when {
+        !settings.hasOpenAiKey -> "Add an OpenAI API key to write a new episode."
+        settings.ttsEngine == TtsEngine.AZURE && !settings.hasAzure ->
+            "Add your Azure Speech key and region, or switch to on-device voices."
+        settings.ttsEngine == TtsEngine.DEVICE && !modelAvailable ->
+            "Download the on-device voice model once to generate offline speech."
+        else -> null
+    }
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(22.dp),
@@ -1004,19 +1020,22 @@ private fun GenerateCard(
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "The Truth\nwith Buck Cannon",
+                text = "The Truth with Buck Cannon",
                 style = MaterialTheme.typography.headlineLarge,
                 color = AtnCream,
             )
             Spacer(Modifier.height(8.dp))
+            val description = when {
+                stopping -> "Finishing the current request before stopping."
+                progress.active -> "Keep the app open while your episode is being made."
+                setupMessage != null -> setupMessage
+                progress.stage == "Generation stopped" -> "Generation stopped."
+                else -> "${settings.showMinutes}-minute episode"
+            }
             Text(
-                text = if (progress.active) {
-                    "Writing, casting and mixing on this phone. Keep the app open for the first run."
-                } else {
-                    "A fresh episode from today's weather, scores and headlines."
-                },
+                text = description,
                 style = MaterialTheme.typography.bodyMedium,
-                color = AtnMuted,
+                color = if (!progress.active && setupMessage != null) AtnAmber else AtnMuted,
             )
             Spacer(Modifier.height(18.dp))
 
@@ -1036,9 +1055,10 @@ private fun GenerateCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = progress.stage,
+                        text = if (stopping) "Stopping…" else progress.stage,
                         style = MaterialTheme.typography.titleMedium,
                         color = AtnCream,
+                        modifier = Modifier.weight(1f),
                     )
                     Text(
                         text = "${(progress.percent * 100).roundToInt()}%",
@@ -1046,7 +1066,7 @@ private fun GenerateCard(
                         color = AtnGreen,
                     )
                 }
-                if (progress.detail.isNotBlank()) {
+                if (!stopping && progress.detail.isNotBlank()) {
                     Spacer(Modifier.height(4.dp))
                     Text(
                         text = progress.detail,
@@ -1056,10 +1076,12 @@ private fun GenerateCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
+                TextButton(onClick = onStop, enabled = !stopping) {
+                    Text("Stop generation")
+                }
             } else {
                 Button(
-                    onClick = onGenerate,
-                    enabled = settings.hasOpenAiKey,
+                    onClick = if (setupMessage == null) onGenerate else onOpenSettings,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
@@ -1071,18 +1093,10 @@ private fun GenerateCard(
                 ) {
                     Icon(Icons.Filled.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("GENERATE SHOW", style = MaterialTheme.typography.labelLarge)
-                }
-                if (!settings.hasOpenAiKey) {
-                    Spacer(Modifier.height(10.dp))
                     Text(
-                        text = "Add an OpenAI API key to start.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = AtnAmber,
+                        text = if (setupMessage == null) "Generate show" else "Open Settings",
+                        style = MaterialTheme.typography.labelLarge,
                     )
-                    TextButton(onClick = onOpenSettings) {
-                        Text("Open Settings", color = AtnCream)
-                    }
                 }
             }
 

@@ -6,6 +6,8 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -28,6 +30,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _progress = MutableStateFlow(GenerationProgress())
     val progress: StateFlow<GenerationProgress> = _progress.asStateFlow()
+    private val _stopping = MutableStateFlow(false)
+    val stopping: StateFlow<Boolean> = _stopping.asStateFlow()
 
     private val _shows = MutableStateFlow<List<GeneratedShow>>(emptyList())
     val shows: StateFlow<List<GeneratedShow>> = _shows.asStateFlow()
@@ -48,7 +52,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun generate() {
-        if (generationJob?.isActive == true) return
+        if (generationJob?.isCompleted == false) return
         val settings = _settings.value
         if (!settings.hasOpenAiKey) {
             _progress.value = GenerationProgress(
@@ -61,20 +65,32 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         generationJob = viewModelScope.launch {
             try {
                 generator.generate(settings) { progress ->
-                    _progress.value = progress
+                    if (!_stopping.value) _progress.value = progress
                 }
                 refreshShows()
             } catch (cancelled: CancellationException) {
+                _progress.value = GenerationProgress(stage = "Generation stopped")
                 throw cancelled
             } catch (error: Exception) {
-                if (_progress.value.error == null) {
+                if (!currentCoroutineContext().isActive) {
+                    _progress.value = GenerationProgress(stage = "Generation stopped")
+                } else if (_progress.value.error == null) {
                     _progress.value = GenerationProgress(
                         stage = "Generation failed",
                         error = error.message ?: error::class.simpleName,
                     )
                 }
+            } finally {
+                _stopping.value = false
             }
         }
+    }
+
+    fun stopGeneration() {
+        val job = generationJob ?: return
+        if (!job.isActive) return
+        _stopping.value = true
+        job.cancel()
     }
 
     fun delete(show: GeneratedShow) {

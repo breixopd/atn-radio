@@ -113,3 +113,18 @@ take produced a valid 44.1 kHz mono WAV, 3.746 s of audio in 1.185 s of measured
 synthesis. This verifies that the Android native runtime and model can render
 together. It does not establish cue quality, arm64 phone throughput, or ATN
 integration.
+
+Keep the first in-app Supertonic build separate from the standard sideload APK
+until the cast and phone performance are verified. The upstream static AAR's
+arm64 library alone is 24.9 MB uncompressed; adding it to the 85.6 MB 0.1.1 APK
+with the current native packaging would exceed Gitea's 100 MB upload limit.
+It deflates to about 9.3 MB, but choosing compressed native libraries would
+shift extraction and storage costs to installation. Measure the built artifact
+and cold start before choosing a shipping configuration.
+
+In a separate local x64 run with three pilot passages and a short cue take
+(112.6 s of output per configuration), INT8 with two threads and four steps
+finished in **20.8 s**; four threads and four steps took **23.1 s**. Eight
+steps took **40.7 s** on two threads and **38.3 s** on four. Each configuration
+ran each passage once, interleaved. Start the phone audition at two threads and
+four steps, and compare the same script before raising either setting.
