@@ -3,6 +3,12 @@ name: Android checks
 on:
   push:
     branches: [main]
+    paths:
+      - 'app/**'
+      - 'gradle/**'
+      - 'gradlew'
+      - '*.gradle.kts'
+      - 'gradle.properties'
   workflow_dispatch:
 
 permissions:

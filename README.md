@@ -94,11 +94,9 @@ The debug APK is self-signed and suitable for sideloading. It is large (~205 MB)
 
 ### Release APK
 
-The signed 0.1.0 APK is published as a public Gitea generic package:
+[Download the signed 0.1.1 APK](https://git.breixopd.space/api/packages/brei-bcb22a9e/generic/atn-radio-app/0.1.1/atn-radio-0.1.1.apk?download=750c7db2) from Gitea. It can update the signed 0.1.0 release in place. The arm64 release passes the 16 KiB APK and native-library alignment checks.
 
-```text
-https://git.breixopd.space/api/packages/brei-bcb22a9e/generic/atn-radio-app/0.1.0/atn-radio-0.1.0.apk
-```
+To try ATN without API keys or a voice-model download, install the pilot under **Library → Packs** and play it from **Studio**.
 
 Download it on an arm64 phone and open it with the system installer. The release build omits the 92 MB Kokoro weights to stay under the hosting limit. Download the weights in Settings from the public Gitea generic package `atn-radio-model/1.1.0`; the app checks a pinned SHA-256 before installing them. The APK is signed when a keystore properties file exists at `~/.config/atn/keystore.properties` (or the path in `ATN_KEYSTORE_PROPERTIES`):
 

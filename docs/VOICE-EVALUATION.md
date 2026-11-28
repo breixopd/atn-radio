@@ -94,3 +94,15 @@ Supertonic take, measured median RTF **0.394** for the eight-step sigh and
 **0.174** for the four-step sigh. Peak process RSS was about **520 MiB**. These
 are short-clip desktop measurements, without a listening verdict or thermal
 measurement, and do not predict the phone's sustained performance.
+
+The [Linux Arm64 CI run](https://github.com/breixopd/atn-radio/actions/runs/46180611844)
+also rendered all six clips. The same sigh took a median **2.631 s** at eight
+steps and **1.444 s** at four steps for **6.757 s** of audio. Peak process RSS
+was about **521 MiB**. [Listen to its output](https://git.breixopd.space/api/packages/brei-bcb22a9e/generic/atn-radio-previews/2026-11-28/atn-supertonic-arm64-audition.mp3).
+
+The x64 [sherpa-onnx 2.0.3 Supertonic INT8 export](https://k2-fsa.github.io/sherpa/onnx/tts/supertonic.html)
+also rendered the paired sigh at median RTF **0.320** (eight steps) and **0.152**
+(four steps), with about **347 MiB** peak RSS in a separate desktop process.
+The Android prototype should use this export and the static sherpa AAR, test
+its treatment of tags by ear, and resample its 44.1 kHz output to ATN's 24 kHz
+before assembling a show. The current signed APK still uses Kokoro.

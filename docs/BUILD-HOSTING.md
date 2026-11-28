@@ -22,8 +22,8 @@ signing machine. Hosted Linux benchmarks cannot substitute for an actual Android
 
 ## GitHub CI mirror
 
-The GitHub workflow in `.github/workflows/android.yml` runs on `main` pushes or
-manual dispatches. It tests, lints, and uploads an unsigned APK for seven days.
+The GitHub workflow in `.github/workflows/android.yml` runs on Android-related
+`main` pushes or manual dispatches. It tests, lints, and uploads an unsigned APK for seven days.
 Standard Linux runners are free in public repositories and use the included
 minutes on private plans. Gitea remains the source of truth; the GitHub copy
 needs an authorized write credential, but the workflow needs no provider or
