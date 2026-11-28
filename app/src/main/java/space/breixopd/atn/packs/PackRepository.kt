@@ -136,7 +136,19 @@ class PackRepository(context: Context) {
             if (meta.id.isBlank() || audioFile.length() <= 44L) return@forEach
 
             val destination = File(showsDir, meta.id)
-            if (destination.exists()) return@forEach
+            if (destination.exists()) {
+                // A user may already have generated this exact show. Claim it for the pack so
+                // the UI can show it as installed and Remove can clean it up.
+                val existingMeta = File(destination, "meta.json")
+                val existing = runCatching {
+                    json.decodeFromString<ShowMeta>(existingMeta.readText())
+                }.getOrNull()
+                if (existing != null && existing.packId.isNullOrBlank()) {
+                    existingMeta.writeText(json.encodeToString(existing.copy(packId = pack.id)))
+                    installed++
+                }
+                return@forEach
+            }
             destination.mkdirs()
             audioFile.copyTo(File(destination, "show.wav"), overwrite = false)
             scriptFile.copyTo(File(destination, "script.json"), overwrite = false)
