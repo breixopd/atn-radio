@@ -45,6 +45,13 @@ These are software-GPU emulator numbers, not phone numbers:
 
 The 20-minute slot is produced as two 10-minute acts with disjoint headline sets and merged with a station transition. Shorter slots use one completion plus up to two expansion passes.
 
+The 0.1.1 arm64 release is 85,583,159 bytes and passes 16 KiB alignment checks.
+Its corresponding debug build rendered the matched 32.98-second Kokoro preview on
+the x86_64 emulator after the ONNX Runtime upgrade. The
+[hosted Android build](https://github.com/breixopd/atn-radio/actions/runs/46182373132)
+also passed unit tests and lint. These checks do not replace a physical arm64 install
+or Bluetooth/AUX test.
+
 ## Emulator smoke test
 
 The debug build includes `DebugPipelineActivity`, which seeds an OpenAI key, runs the full pipeline and logs progress and timings under the `ATN_TEST` tag. It is not present in release builds.
