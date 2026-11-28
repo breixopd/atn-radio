@@ -4,12 +4,11 @@ import android.content.Context
 import android.util.Log
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
-import com.jokobee.tts.core.StyleResolver
+import com.jokobee.tts.core.DefaultStyleResolver
 import com.jokobee.tts.free.Frontend
 import com.jokobee.tts.free.KokoroSynth
 import com.jokobee.tts.free.KokoroTokenizer
 import com.jokobee.tts.free.Tts
-import com.jokobee.tts.free.Voice
 import com.jokobee.tts.free.VoiceCatalog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -21,9 +20,9 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import space.breixopd.atn.data.VoiceModelRepository
 import space.breixopd.atn.net.atnHttp
-import java.io.Closeable
 import java.io.File
 import java.io.IOException
+import java.lang.reflect.InvocationTargetException
 import kotlin.math.roundToInt
 
 enum class VoiceRole(
@@ -59,7 +58,7 @@ interface VoiceEngine {
  *
  * The quantized model is 92 MB. Jokobee's default `Tts.create(context)` reads that asset
  * into a Java byte array, which overflows a normal Android heap. We copy it to a file once
- * and use `Tts.create(context, env, path)`, letting ONNX Runtime load the weights natively.
+ * and let ONNX Runtime load the weights natively from the file.
  * The engine is kept warm for the life of the process; there is no close API on `Tts`.
  */
 class DeviceVoiceEngine(private val context: Context) : VoiceEngine {
@@ -101,7 +100,6 @@ class DeviceVoiceEngine(private val context: Context) : VoiceEngine {
 
     private companion object {
         const val TAG = "ATN_TTS"
-        const val MODEL_ASSET = "kokoro/model_quantized.onnx"
     }
 }
 
@@ -131,41 +129,32 @@ private object KokoroHolder {
     /**
      * Jokobee's stock factory builds an ORT session with the CPU arena enabled. The arena
      * keeps one allocation plan per distinct token length; across a full episode that can
-     * retain several hundred megabytes of native memory. Rebuild the same Tts around a
-     * session with the arena disabled. If the library's private shape ever changes, fall
-     * back to the stock object instead of failing generation.
+     * retain several hundred megabytes of native memory. Reuse Jokobee 1.1.0's frontend
+     * without constructing a stock acoustic session first.
      */
     private fun createLowMemoryTts(context: Context, model: File): Tts {
         val env = OrtEnvironment.getEnvironment()
-        val stock = Tts.create(context, env, model.absolutePath)
-        return runCatching {
-            val frontend = readField<Frontend>(stock, "frontend")
-            val resolver = readField<StyleResolver<Voice>>(stock, "styleResolver")
-            val tokenizer = KokoroTokenizer.fromAsset(context)
-            val options = OrtSession.SessionOptions().apply {
-                setCPUArenaAllocator(false)
-            }
-            val synth = KokoroSynth.fromModelFile(env, model.absolutePath, tokenizer, options)
-            val replacement = Tts(
-                frontend,
-                synth,
-                resolver,
-                VoiceCatalog.official(context),
-            )
-            (readField<Any?>(stock, "synth") as? Closeable)?.close()
-            Log.i(TAG, "Kokoro session: CPU arena disabled")
-            replacement
-        }.getOrElse { error ->
-            Log.w(TAG, "Low-memory Kokoro session unavailable; using defaults", error)
-            stock
+        val catalog = VoiceCatalog.official(context)
+        val frontend = try {
+            Tts.Companion.javaClass.getDeclaredMethod(
+                "buildFrontend",
+                Context::class.java,
+                OrtEnvironment::class.java,
+            ).apply { isAccessible = true }.invoke(Tts.Companion, context, env) as Frontend
+        } catch (error: InvocationTargetException) {
+            throw error.targetException
+        } catch (error: ReflectiveOperationException) {
+            Log.w(TAG, "Jokobee frontend factory changed; using the standard session", error)
+            return Tts.create(context, env, model.absolutePath).apply { voices = catalog }
         }
-    }
 
-    @Suppress("UNCHECKED_CAST")
-    private fun <V> readField(target: Tts, name: String): V {
-        val declared = target.javaClass.getDeclaredField(name)
-        declared.isAccessible = true
-        return declared.get(target) as V
+        val tokenizer = KokoroTokenizer.fromAsset(context)
+        val synth = OrtSession.SessionOptions().use { options ->
+            options.setCPUArenaAllocator(false)
+            KokoroSynth.fromModelFile(env, model.absolutePath, tokenizer, options)
+        }
+        Log.i(TAG, "Kokoro session: single acoustic load, CPU arena disabled")
+        return Tts(frontend, synth, DefaultStyleResolver(), catalog)
     }
 
     private suspend fun ensureModelFile(context: Context): File = withContext(Dispatchers.IO) {

@@ -2,6 +2,10 @@ package space.breixopd.atn.data
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import space.breixopd.atn.net.atnHttp
@@ -37,73 +41,72 @@ class VoiceModelRepository(context: Context) {
 
     fun state(): VoiceModelState = VoiceModelState(installed = isInstalled())
 
-    suspend fun download(onProgress: (Float) -> Unit): File = withContext(Dispatchers.IO) {
-        val directory = file.parentFile ?: throw IOException("No model directory.")
-        directory.mkdirs()
-        val temp = File(directory, "model_quantized.download")
-        temp.delete()
-
-        val request = Request.Builder()
-            .url(DOWNLOAD_URL)
-            .header("Accept", "application/octet-stream")
-            .build()
-        downloadHttp.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) {
-                throw IOException("Voice model download failed: HTTP ${response.code}.")
+    suspend fun download(onProgress: (Float) -> Unit): File = downloadLock.withLock {
+        withContext(Dispatchers.IO) {
+            if (!isInstalled()) {
+                downloadModel(onProgress)
             }
-            val body = response.body ?: throw IOException("Voice model download was empty.")
-            val total = body.contentLength()
-            body.byteStream().use { input ->
-                temp.outputStream().use { output ->
-                    val buffer = ByteArray(256 * 1024)
-                    var copied = 0L
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read < 0) break
-                        output.write(buffer, 0, read)
-                        copied += read
-                        if (total > 0) {
-                            onProgress((copied.toFloat() / total).coerceIn(0f, 1f))
-                        }
-                    }
-                }
-            }
+            onProgress(1f)
+            file
         }
-
-        if (temp.length() != MODEL_BYTES) {
-            temp.delete()
-            throw IOException("Voice model download was incomplete. Try again on Wi-Fi.")
-        }
-        if (sha256(temp) != MODEL_SHA256) {
-            temp.delete()
-            throw IOException("Voice model checksum did not match. Try again.")
-        }
-        if (!temp.renameTo(file)) {
-            temp.copyTo(file, overwrite = true)
-            temp.delete()
-        }
-        onProgress(1f)
-        file
     }
 
     fun delete() {
         file.delete()
     }
 
-    private fun sha256(file: File): String {
+    private suspend fun downloadModel(onProgress: (Float) -> Unit) {
+        val coroutine = currentCoroutineContext()
+        val directory = file.parentFile ?: throw IOException("No model directory.")
+        directory.mkdirs()
+        val temp = File.createTempFile("kokoro-", ".download", directory)
         val digest = MessageDigest.getInstance("SHA-256")
-        file.inputStream().use { input ->
-            val buffer = ByteArray(256 * 1024)
-            while (true) {
-                val read = input.read(buffer)
-                if (read < 0) break
-                digest.update(buffer, 0, read)
+        val request = Request.Builder()
+            .url(DOWNLOAD_URL)
+            .header("Accept", "application/octet-stream")
+            .build()
+        try {
+            downloadHttp.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw IOException("Voice model download failed: HTTP ${response.code}.")
+                }
+                val body = response.body ?: throw IOException("Voice model download was empty.")
+                val total = body.contentLength()
+                if (total >= 0 && total != MODEL_BYTES) {
+                    throw IOException("Voice model server returned an unexpected download size.")
+                }
+                body.byteStream().use { input ->
+                    temp.outputStream().use { output ->
+                        val buffer = ByteArray(256 * 1024)
+                        var copied = 0L
+                        while (true) {
+                            coroutine.ensureActive()
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            copied += read
+                            if (copied > MODEL_BYTES) throw IOException("Voice model download is too large.")
+                            output.write(buffer, 0, read)
+                            digest.update(buffer, 0, read)
+                            onProgress((copied.toFloat() / MODEL_BYTES).coerceAtMost(0.99f))
+                        }
+                        if (copied != MODEL_BYTES) {
+                            throw IOException("Voice model download was incomplete. Try again on Wi-Fi.")
+                        }
+                    }
+                }
             }
+            if (digest.digest().joinToString("") { "%02x".format(it) } != MODEL_SHA256) {
+                throw IOException("Voice model checksum did not match. Try again.")
+            }
+            coroutine.ensureActive()
+            if (!temp.renameTo(file)) throw IOException("Could not install the verified voice model.")
+        } finally {
+            temp.delete()
         }
-        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     companion object {
+        private val downloadLock = Mutex()
         const val MODEL_BYTES = 92_361_116L
         const val MODEL_SHA256 =
             "fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478"

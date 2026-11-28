@@ -52,6 +52,11 @@ the x86_64 emulator after the ONNX Runtime upgrade. The
 also passed unit tests and lint. These checks do not replace a physical arm64 install
 or Bluetooth/AUX test.
 
+The subsequent single-session Kokoro change produced the same 791,400 PCM samples
+as 0.1.1 in the matched emulator preview. One observed cold load was 8.59 s vs.
+9.18 s for 0.1.1, which is insufficient to claim a consistent wall-clock speedup.
+A fresh download also installed all 92,361,116 bytes after the streaming hash check.
+
 ## Emulator smoke test
 
 The debug build includes `DebugPipelineActivity`, which seeds an OpenAI key, runs the full pipeline and logs progress and timings under the `ATN_TEST` tag. It is not present in release builds.

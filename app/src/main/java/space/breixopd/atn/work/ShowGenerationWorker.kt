@@ -32,7 +32,7 @@ class ShowGenerationWorker(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: IllegalStateException) {
-            return Result.retry()
+            return retryWithinDailyLimit()
         }
 
         val settings = SettingsRepository(context).snapshot()
@@ -56,16 +56,21 @@ class ShowGenerationWorker(
                 "ATN generation failed",
                 error.message ?: "The show could not be generated.",
             )
-            if (error.code in 400..499 && error.code != 429) Result.failure() else Result.retry()
+            if (error.code in 400..499 && error.code != 429) Result.failure() else retryWithinDailyLimit()
         } catch (error: Exception) {
             notify(
                 context,
                 "ATN generation failed",
                 error.message ?: "The show could not be generated.",
             )
-            Result.retry()
+            retryWithinDailyLimit()
         }
     }
+
+    // A failed render may already have paid for a script. Leave the next daily run
+    // available without repeatedly regenerating the same slot until the error clears.
+    private fun retryWithinDailyLimit(): Result =
+        if (runAttemptCount == 0) Result.retry() else Result.failure()
 
     private fun foregroundInfo(text: String): ForegroundInfo {
         val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)

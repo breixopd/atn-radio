@@ -84,13 +84,13 @@ ESPN ──────> scoreboard ───┘                         │
 | Kokoro-82M via JokobeeTTS | Default on-device engine, offline | Free | 92 MB model + 38 voices, 24 kHz, CPU |
 | Piper / Android TTS | Future low-end fallback | Free | Not implemented yet |
 
-The app talks to a `VoiceEngine` interface, so a voice can be swapped without changing the script format. Kokoro is loaded lazily once per generation; Azure uses the REST API with 24 kHz 16-bit mono PCM output.
+The app talks to a `VoiceEngine` interface, so a voice can be swapped without changing the script format. Kokoro loads one acoustic session lazily per process and reuses it between shows; Azure uses the REST API with 24 kHz 16-bit mono PCM output.
 
 See [offline voice evaluation](VOICE-EVALUATION.md) for the model shortlist and promotion criteria.
 
 JokobeeTTS 1.1.0 ships a 92 MB quantized model inside its AAR. Its default `Tts.create(context)` reads that asset into a Java byte array, which overflows a normal Android heap. The app copies the asset to `filesDir/kokoro/` once and opens it with `Tts.create(context, env, path)`, so ONNX Runtime maps the weights natively. The path-based factory does not install the voice catalog, so the app assigns `VoiceCatalog.official(context)` explicitly. Synthesis uses a primitive float buffer instead of `ArrayList<Float>`; boxing would cost roughly 16 bytes per sample.
 
-The debug APK bundles the weights so emulator tests are self-contained. The arm64 release APK omits them to stay well under Gitea/Cloudflare's 100 MB request limit; on first use it downloads `model_quantized.onnx` from the public `atn-radio-model` generic package, checks the pinned SHA-256 and only then moves it into `filesDir/kokoro/`. The download has its own 15-minute call timeout instead of the 75-second API timeout.
+The debug APK bundles the weights so emulator tests are self-contained. The arm64 release APK omits them to stay well under Gitea/Cloudflare's 100 MB request limit. The Settings downloader streams the public `atn-radio-model` package into a temporary file, checks its exact size and SHA-256 in the same pass, and atomically installs it in `filesDir/kokoro/`. A process-wide lock reuses a completed download if another request arrives. The download has its own 15-minute call timeout instead of the 75-second API timeout.
 
 ### 5. Assembly
 

@@ -106,3 +106,10 @@ also rendered the paired sigh at median RTF **0.320** (eight steps) and **0.152*
 The Android prototype should use this export and the static sherpa AAR, test
 its treatment of tags by ear, and resample its 44.1 kHz output to ATN's 24 kHz
 before assembling a show. The current signed APK still uses Kokoro.
+
+A separate Android 15 x86_64 emulator smoke test ran the upstream sherpa-onnx
+2.0.3 Android CLI with the same INT8 export. A two-thread, four-step `<sigh>`
+take produced a valid 44.1 kHz mono WAV, 3.746 s of audio in 1.185 s of measured
+synthesis. This verifies that the Android native runtime and model can render
+together. It does not establish cue quality, arm64 phone throughput, or ATN
+integration.
