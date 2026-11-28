@@ -44,10 +44,16 @@ The app asks for notification permission so background generation can report pro
 
 **Library → Packs** reads the public index at `packs/index.json` and lists ready-made shows. Each pack is a ZIP laid out as `shows/<show-id>/{meta.json,script.json,show.wav}`. The app checks the declared byte length and SHA-256, rejects unsafe paths and oversized archives, and copies complete shows into private storage. Removing a pack deletes only the shows it installed.
 
-The current pilot is a 3½-minute episode rendered offline with Kokoro:
+Two launch packs are published:
+
+| Pack | Show | Length |
+| --- | --- | --- |
+| `pilot-2026-11` | Parades, Power, and the Damn Tides | 3:30 |
+| `weekend-2026-11` | Parade Money and the Budget Deadlock | 3:46 |
 
 ```text
 https://git.breixopd.space/api/packages/brei-bcb22a9e/generic/atn-radio-packs/pilot-2026-11/pilot-2026-11.zip
+https://git.breixopd.space/api/packages/brei-bcb22a9e/generic/atn-radio-packs/weekend-2026-11/weekend-2026-11.zip
 ```
 
 To publish a pack, generate a show, pull its directory from the device, then build and upload the ZIP:

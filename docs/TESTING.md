@@ -32,6 +32,8 @@ These are software-GPU emulator numbers, not phone numbers:
 | Model download | 7.4 s for 92,361,116 bytes, SHA-256 verified |
 | Release APK | 85,759,551 bytes, signed, arm64-v8a, no bundled model |
 | Pilot pack install | 7.5 MB ZIP, SHA-256 verified, show copied and playable |
+| Weekend pack upload/download | 8.0 MB ZIP, anonymous download hash matched |
+| `:app:lintDebug` | 0 errors, 67 warnings (mostly newer-dependency notices) |
 
 The 20-minute slot is produced as two 10-minute acts with disjoint headline sets and merged with a station transition. Shorter slots use one completion plus up to two expansion passes.
 
