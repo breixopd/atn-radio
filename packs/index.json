@@ -9,6 +9,16 @@
       "bytes": 7777769,
       "showCount": 1,
       "createdAt": "2026-11-28"
+    },
+    {
+      "id": "weekend-2026-11",
+      "title": "Weekend: Parade Money and the Budget Deadlock",
+      "description": "A 3¾-minute Austin edition: marching-band budgets, Spain's election, and the weekend scoreboard.",
+      "url": "https://git.breixopd.space/api/packages/brei-bcb22a9e/generic/atn-radio-packs/weekend-2026-11/weekend-2026-11.zip",
+      "sha256": "0b2b4014376adba30c2143dc321c9e37b98ec0c9bd9fea6a86922c27c46e2b9d",
+      "bytes": 8350853,
+      "showCount": 1,
+      "createdAt": "2026-11-28"
     }
   ]
 }
