@@ -79,7 +79,7 @@ class PacksViewModel(application: Application) : AndroidViewModel(application) {
                             "Installed $count show${if (count == 1) "" else "s"} from ${pack.title}. " +
                                 "Open Studio to play."
                         } else {
-                            "${pack.title} is already installed."
+                            "No new shows added. Existing copies were left untouched."
                         },
                     )
                 }

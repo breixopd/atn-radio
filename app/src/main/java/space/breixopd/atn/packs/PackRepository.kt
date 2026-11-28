@@ -7,12 +7,16 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import space.breixopd.atn.data.GeneratedScript
 import space.breixopd.atn.net.atnHttp
 import space.breixopd.atn.net.getRequest
 import space.breixopd.atn.show.ShowMeta
 import space.breixopd.atn.show.ShowStore
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipInputStream
@@ -40,12 +44,11 @@ private data class PackIndex(val packs: List<PackInfo> = emptyList())
  * They are published as public Gitea generic packages and verified by length and SHA-256
  * before a single byte is copied into the show library.
  */
-class PackRepository(context: Context) {
+class PackRepository internal constructor(private val showsDir: File, private val packsDir: File) {
 
-    private val appContext = context.applicationContext
-    private val showsDir = File(appContext.filesDir, "shows")
-    private val packsDir = File(appContext.cacheDir, "packs")
-    private val store = ShowStore(appContext)
+    constructor(context: Context) : this(File(context.filesDir, "shows"), File(context.cacheDir, "packs"))
+
+    private val store = ShowStore(showsDir)
     private val json = Json {
         ignoreUnknownKeys = true
         prettyPrint = true
@@ -62,105 +65,84 @@ class PackRepository(context: Context) {
             if (!response.isSuccessful) {
                 throw IOException("Pack index failed: HTTP ${response.code}.")
             }
-            val body = response.body?.string().orEmpty()
-            json.decodeFromString<PackIndex>(body).packs
-                .filter { it.id.isNotBlank() && it.url.startsWith("https://") }
+            val source = response.body?.source() ?: throw IOException("Pack index was empty.")
+            if (source.request(MAX_INDEX_BYTES + 1)) throw IOException("Pack index is too large.")
+            json.decodeFromString<PackIndex>(source.readUtf8()).packs
+                .filter(::isValidPack)
+                .distinctBy { it.id }
         }
     }
 
     suspend fun download(pack: PackInfo, onProgress: (Float) -> Unit): File =
         withContext(Dispatchers.IO) {
+            if (!isValidPack(pack)) throw IOException("Invalid pack listing.")
             packsDir.mkdirs()
-            val target = File(packsDir, "${pack.id}.zip")
-            val temp = File(packsDir, "${pack.id}.download")
-            temp.delete()
-
-            val request = getRequest(pack.url, accept = "application/zip")
-            http.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    throw IOException("Pack download failed: HTTP ${response.code}.")
-                }
-                val body = response.body ?: throw IOException("Pack download was empty.")
-                val total = body.contentLength()
-                body.byteStream().use { input ->
-                    temp.outputStream().use { output ->
-                        val buffer = ByteArray(256 * 1024)
-                        var copied = 0L
-                        while (true) {
-                            val read = input.read(buffer)
-                            if (read < 0) break
-                            output.write(buffer, 0, read)
-                            copied += read
-                            if (total > 0) {
-                                onProgress((copied.toFloat() / total).coerceIn(0f, 1f))
+            val temp = File.createTempFile("pack-", ".zip", packsDir)
+            try {
+                val request = getRequest(pack.url, accept = "application/zip")
+                http.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        throw IOException("Pack download failed: HTTP ${response.code}.")
+                    }
+                    val body = response.body ?: throw IOException("Pack download was empty.")
+                    body.byteStream().use { input ->
+                        temp.outputStream().use { output ->
+                            copyBounded(input, output, pack.bytes) { copied ->
+                                onProgress(copied.toFloat() / pack.bytes)
                             }
                         }
                     }
                 }
-            }
-
-            if (pack.bytes > 0 && temp.length() != pack.bytes) {
+                temp
+            } catch (error: Exception) {
                 temp.delete()
-                throw IOException("Pack download was incomplete. Try again on Wi-Fi.")
+                throw error
             }
-            if (pack.sha256.isNotBlank() && sha256(temp) != pack.sha256.lowercase()) {
-                temp.delete()
-                throw IOException("Pack checksum did not match. Try again.")
-            }
-            if (!temp.renameTo(target)) {
-                temp.copyTo(target, overwrite = true)
-                temp.delete()
-            }
-            onProgress(1f)
-            target
         }
 
     /** Returns the number of new shows installed. Existing show IDs are left alone. */
     suspend fun install(pack: PackInfo, zip: File): Int = withContext(Dispatchers.IO) {
-        val unpacked = File(packsDir, "${pack.id}-unpacked")
-        unpacked.deleteRecursively()
-        unpacked.mkdirs()
-        unzip(zip, unpacked)
+        var staging: File? = null
+        try {
+            verify(pack, zip)
+            showsDir.mkdirs()
+            val unpacked = Files.createTempDirectory(showsDir.parentFile!!.toPath(), "pack-").toFile()
+            staging = unpacked
+            unzip(zip, unpacked)
 
-        val showsRoot = File(unpacked, "shows").takeIf { it.isDirectory } ?: unpacked
-        var installed = 0
-        showsRoot.listFiles().orEmpty().filter { it.isDirectory }.forEach { directory ->
-            val metaFile = File(directory, "meta.json")
-            val scriptFile = File(directory, "script.json")
-            val audioFile = File(directory, "show.wav")
-            if (!metaFile.exists() || !scriptFile.exists() || !audioFile.exists()) return@forEach
-
-            val meta = runCatching {
-                json.decodeFromString<ShowMeta>(metaFile.readText())
-            }.getOrNull() ?: return@forEach
-            if (meta.id.isBlank() || audioFile.length() <= 44L) return@forEach
-
-            val destination = File(showsDir, meta.id)
-            if (destination.exists()) {
-                // A user may already have generated this exact show. Claim it for the pack so
-                // the UI can show it as installed and Remove can clean it up.
-                val existingMeta = File(destination, "meta.json")
-                val existing = runCatching {
-                    json.decodeFromString<ShowMeta>(existingMeta.readText())
-                }.getOrNull()
-                if (existing != null && existing.packId.isNullOrBlank()) {
-                    existingMeta.writeText(json.encodeToString(existing.copy(packId = pack.id)))
-                    installed++
+            val directories = File(unpacked, "shows").listFiles().orEmpty()
+            if (directories.size != pack.showCount) throw IOException("Pack show count did not match.")
+            for (directory in directories) {
+                val metaFile = File(directory, "meta.json")
+                val scriptFile = File(directory, "script.json")
+                val audioFile = File(directory, "show.wav")
+                if (directory.list().orEmpty().toSet() != setOf("meta.json", "script.json", "show.wav") ||
+                    !metaFile.isFile || !scriptFile.isFile || !audioFile.isFile ||
+                    metaFile.length() > MAX_INDEX_BYTES || scriptFile.length() > MAX_INDEX_BYTES ||
+                    audioFile.length() <= 44L
+                ) {
+                    throw IOException("Pack contains an incomplete show.")
                 }
-                return@forEach
+                val meta = json.decodeFromString<ShowMeta>(metaFile.readText())
+                json.decodeFromString<GeneratedScript>(scriptFile.readText())
+                if (!SAFE_ID.matches(meta.id) || meta.id != directory.name ||
+                    meta.audioFile != "show.wav" || meta.scriptFile != "script.json"
+                ) {
+                    throw IOException("Pack contains invalid show metadata.")
+                }
+                metaFile.writeText(json.encodeToString(meta.copy(packId = pack.id)))
             }
-            destination.mkdirs()
-            audioFile.copyTo(File(destination, "show.wav"), overwrite = false)
-            scriptFile.copyTo(File(destination, "script.json"), overwrite = false)
-            File(destination, "meta.json").writeText(
-                json.encodeToString(meta.copy(packId = pack.id)),
-            )
-            installed++
-        }
 
-        unpacked.deleteRecursively()
-        zip.delete()
-        installed
+            directories.count { directory ->
+                val destination = File(showsDir, directory.name)
+                if (destination.exists()) false
+                else if (directory.renameTo(destination)) true
+                else throw IOException("Could not save a show from this pack.")
+            }
+        } finally {
+            staging?.deleteRecursively()
+            zip.delete()
+        }
     }
 
     fun installedCount(packId: String): Int =
@@ -170,7 +152,6 @@ class PackRepository(context: Context) {
         store.list()
             .filter { it.meta.packId == pack.id }
             .forEach { store.delete(it) }
-        File(packsDir, "${pack.id}.zip").delete()
     }
 
     private fun unzip(zip: File, target: File) {
@@ -183,21 +164,55 @@ class PackRepository(context: Context) {
                 entries++
                 if (entries > MAX_ENTRIES) throw IOException("Pack has too many files.")
                 val output = File(target, entry.name).canonicalFile
-                if (output != root && !output.path.startsWith(root.path + File.separator)) {
+                if (!output.path.startsWith(root.path + File.separator) ||
+                    !PACK_PATH.matches(entry.name)
+                ) {
                     throw IOException("Pack contains an unsafe path.")
                 }
                 if (entry.isDirectory) {
+                    if (input.read() != -1) throw IOException("Pack directory has unexpected data.")
                     output.mkdirs()
                 } else {
+                    if (output.exists()) throw IOException("Pack contains a duplicate file.")
                     output.parentFile?.mkdirs()
                     output.outputStream().use { stream ->
-                        val copied = input.copyTo(stream, bufferSize = 256 * 1024)
-                        extracted += copied
-                        if (extracted > MAX_BYTES) throw IOException("Pack is too large.")
+                        extracted += copyBounded(input, stream, MAX_BYTES - extracted)
                     }
                 }
                 input.closeEntry()
             }
+        }
+    }
+
+    private fun isValidPack(pack: PackInfo): Boolean =
+        SAFE_ID.matches(pack.id) && pack.url.startsWith("https://") &&
+            SHA256.matches(pack.sha256) && pack.bytes in 1..MAX_BYTES &&
+            pack.showCount in 1..MAX_ENTRIES / 3
+
+    private fun verify(pack: PackInfo, file: File) {
+        if (!isValidPack(pack) || file.length() != pack.bytes) {
+            throw IOException("Pack length did not match.")
+        }
+        if (!sha256(file).equals(pack.sha256, ignoreCase = true)) {
+            throw IOException("Pack checksum did not match.")
+        }
+    }
+
+    private fun copyBounded(
+        input: InputStream,
+        output: OutputStream,
+        limit: Long,
+        progress: (Long) -> Unit = {},
+    ): Long {
+        val buffer = ByteArray(64 * 1024)
+        var copied = 0L
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) return copied
+            copied += read
+            if (copied > limit) throw IOException("Pack exceeds its size limit.")
+            output.write(buffer, 0, read)
+            progress(copied)
         }
     }
 
@@ -219,5 +234,10 @@ class PackRepository(context: Context) {
             "https://git.breixopd.space/brei-bcb22a9e/atn-radio/raw/branch/main/packs/index.json"
         private const val MAX_ENTRIES = 2_000
         private const val MAX_BYTES = 500L * 1024 * 1024
+        private const val MAX_INDEX_BYTES = 1024L * 1024
+        private const val ID_PATTERN = "[A-Za-z0-9][A-Za-z0-9_-]{0,79}"
+        private val SAFE_ID = Regex(ID_PATTERN)
+        private val PACK_PATH = Regex("shows/(?:$ID_PATTERN/(?:meta\\.json|script\\.json|show\\.wav)?)?")
+        private val SHA256 = Regex("[0-9a-fA-F]{64}")
     }
 }

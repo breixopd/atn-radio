@@ -12,6 +12,7 @@ import com.jokobee.tts.free.Tts
 import com.jokobee.tts.free.Voice
 import com.jokobee.tts.free.VoiceCatalog
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -210,15 +211,20 @@ class AzureVoiceEngine(
 ) : VoiceEngine {
 
     override val label: String = "Azure Neural TTS"
+    private val speechRegion = region.trim().lowercase(java.util.Locale.ROOT)
 
     override suspend fun synthesize(text: String, role: VoiceRole, speed: Float): FloatArray =
         withContext(Dispatchers.IO) {
             if (key.isBlank() || region.isBlank()) {
                 throw IOException("Azure Speech key and region are required.")
             }
+            if (!REGION_ID.matches(speechRegion)) {
+                throw IOException("Use the Azure region identifier (such as eastus), not an endpoint URL.")
+            }
             val chunks = splitForSpeech(text, maxChars = 1_600)
             val output = FloatSamples(chunks.size * 24_000)
             chunks.forEachIndexed { index, chunk ->
+                ensureActive()
                 output.append(requestChunk(chunk, role, speed))
                 if (index != chunks.lastIndex) output.silence(ATN_SAMPLE_RATE * 140 / 1000)
             }
@@ -237,7 +243,7 @@ class AzureVoiceEngine(
         """.trimIndent()
 
         val request = Request.Builder()
-            .url("https://$region.tts.speech.microsoft.com/cognitiveservices/v1")
+            .url("https://$speechRegion.tts.speech.microsoft.com/cognitiveservices/v1")
             .header("Ocp-Apim-Subscription-Key", key)
             .header("Content-Type", "application/ssml+xml")
             .header("X-Microsoft-OutputFormat", "riff-24khz-16bit-mono-pcm")
@@ -245,7 +251,7 @@ class AzureVoiceEngine(
             .post(ssml.toRequestBody(SSML_MEDIA))
             .build()
 
-        atnHttp.newCall(request).execute().use { response ->
+        speechHttp.newCall(request).execute().use { response ->
             val body = response.body?.bytes() ?: ByteArray(0)
             if (!response.isSuccessful) {
                 throw IOException(
@@ -263,6 +269,8 @@ class AzureVoiceEngine(
     override fun close() = Unit
 
     private companion object {
+        val REGION_ID = Regex("[a-z0-9]{1,32}")
+        val speechHttp = atnHttp.newBuilder().followRedirects(false).build()
         val SSML_MEDIA = "application/ssml+xml".toMediaType()
 
         fun escapeXml(text: String): String = text

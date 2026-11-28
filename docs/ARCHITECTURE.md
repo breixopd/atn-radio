@@ -54,7 +54,7 @@ ESPN ──────> scoreboard ───┘                         │
 
 ### 1. Brief builder
 
-- Weather: Open-Meteo current conditions and daily forecast for the device location. No key.
+- Weather: Open-Meteo current conditions and daily forecast for the configured home city. No key or location permission. GPS weather is not implemented.
 - Sports: ESPN public scoreboard endpoints for configured leagues. Scores only; no logos or article text.
 - News: RSS/Atom feeds and Google News RSS. Store headline, outlet, URL, publication time and a short extract. Never reproduce the article.
 - Brief contains only verified facts, source links, and a “do not claim” list.
@@ -86,6 +86,8 @@ ESPN ──────> scoreboard ───┘                         │
 
 The app talks to a `VoiceEngine` interface, so a voice can be swapped without changing the script format. Kokoro is loaded lazily once per generation; Azure uses the REST API with 24 kHz 16-bit mono PCM output.
 
+See [offline voice evaluation](VOICE-EVALUATION.md) for the model shortlist and promotion criteria.
+
 JokobeeTTS 1.1.0 ships a 92 MB quantized model inside its AAR. Its default `Tts.create(context)` reads that asset into a Java byte array, which overflows a normal Android heap. The app copies the asset to `filesDir/kokoro/` once and opens it with `Tts.create(context, env, path)`, so ONNX Runtime maps the weights natively. The path-based factory does not install the voice catalog, so the app assigns `VoiceCatalog.official(context)` explicitly. Synthesis uses a primitive float buffer instead of `ArrayList<Float>`; boxing would cost roughly 16 bytes per sample.
 
 The debug APK bundles the weights so emulator tests are self-contained. The arm64 release APK omits them to stay well under Gitea/Cloudflare's 100 MB request limit; on first use it downloads `model_quantized.onnx` from the public `atn-radio-model` generic package, checks the pinned SHA-256 and only then moves it into `filesDir/kokoro/`. The download has its own 15-minute call timeout instead of the 75-second API timeout.
@@ -94,6 +96,8 @@ The debug APK bundles the weights so emulator tests are self-contained. The arm6
 
 - Voice lines are appended into a streaming 24 kHz mono 16-bit WAV with short silences between segments.
 - The WAV and script JSON are moved into `filesDir/shows/<id>/` and listed by `ShowStore`.
+- Studio and the scheduled producer share one generation queue within the app process. This prevents simultaneous script charges and overlapping native speech jobs. The app checks for voice setup before requesting a paid script and deletes temporary WAV files on cancellation.
+- The debug voice comparison runs a fixed script through the same renderer. It bypasses news and script generation so a voice change can be compared on identical input.
 - Music beds, SFX, ducking and AAC/MP3 export are future work. The playout engine only needs the finished local file.
 
 ### 6. Playout
@@ -106,9 +110,9 @@ The debug APK bundles the weights so emulator tests are self-contained. The arm6
 ### 7. Packs
 
 - `packs/index.json` in the repo lists id, title, description, public ZIP URL, byte length, SHA-256 and show count.
-- The app fetches the index, downloads the ZIP with progress, checks length and SHA-256, then unzips in a cache directory.
-- ZIP entries are canonicalized; paths outside the pack root, more than 2,000 entries or more than 500 MB uncompressed are rejected.
-- Each complete `shows/<id>/` directory is copied into private storage and tagged with `packId` in `meta.json`. Existing show IDs are left untouched.
+- The app fetches the index, downloads the ZIP to its cache with progress, then checks the declared length and SHA-256.
+- ZIP paths must match the pack layout. The app rejects more than 2,000 entries or 500 MiB of extracted data.
+- The app validates every show's files and metadata in a staging directory before moving new shows into the library. Only newly installed shows get a `packId`. Existing show IDs are left untouched.
 - Removing a pack deletes only shows with that `packId`.
 - Packs are published as Gitea generic packages because release attachments reject `.apk` and Cloudflare caps request bodies at 100 MB. The pilot pack is 7.5 MB.
 

@@ -7,6 +7,8 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import space.breixopd.atn.data.GeneratedScript
 import java.io.File
+import java.io.IOException
+import java.nio.file.Files
 import java.util.UUID
 
 @Serializable
@@ -30,9 +32,9 @@ data class GeneratedShow(
     val audioFile: File get() = File(directory, meta.audioFile)
 }
 
-class ShowStore(context: Context) {
+class ShowStore internal constructor(private val root: File) {
 
-    private val root = File(context.filesDir, "shows")
+    constructor(context: Context) : this(File(context.filesDir, "shows"))
     private val json = Json {
         ignoreUnknownKeys = true
         prettyPrint = true
@@ -52,15 +54,7 @@ class ShowStore(context: Context) {
     fun save(script: GeneratedScript, renderedAudio: File, engine: String): GeneratedShow {
         val now = System.currentTimeMillis()
         val id = "$now-${UUID.randomUUID().toString().take(8)}"
-        val directory = File(root, id).apply { mkdirs() }
-        val destination = File(directory, "show.wav")
-
-        if (!renderedAudio.renameTo(destination)) {
-            renderedAudio.copyTo(destination, overwrite = true)
-            renderedAudio.delete()
-        }
-
-        val durationMs = ((destination.length() - 44L).coerceAtLeast(0L) / 2L) * 1000L / 24_000L
+        val durationMs = ((renderedAudio.length() - 44L).coerceAtLeast(0L) / 2L) * 1000L / 24_000L
         val meta = ShowMeta(
             id = id,
             title = script.title,
@@ -70,9 +64,22 @@ class ShowStore(context: Context) {
             segmentCount = script.segments.size,
         )
 
-        File(directory, "script.json").writeText(json.encodeToString(script))
-        File(directory, "meta.json").writeText(json.encodeToString(meta))
-        return GeneratedShow(meta, directory, script)
+        root.mkdirs()
+        val directory = File(root, id)
+        val staging = Files.createTempDirectory(root.absoluteFile.parentFile!!.toPath(), "show-").toFile()
+        try {
+            val destination = File(staging, meta.audioFile)
+            if (!renderedAudio.renameTo(destination)) {
+                renderedAudio.copyTo(destination)
+            }
+            File(staging, meta.scriptFile).writeText(json.encodeToString(script))
+            File(staging, "meta.json").writeText(json.encodeToString(meta))
+            if (!staging.renameTo(directory)) throw IOException("Could not save the finished show.")
+            renderedAudio.delete()
+            return GeneratedShow(meta, directory, script)
+        } finally {
+            staging.deleteRecursively()
+        }
     }
 
     fun delete(show: GeneratedShow) {

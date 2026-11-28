@@ -23,8 +23,8 @@ android {
         applicationId = "space.breixopd.atn"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.1.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true
     }
@@ -47,7 +47,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            // Phones are arm64; shipping one ABI keeps the APK near 50 MB.
+            // The sideload release targets arm64 phones; debug also supports the emulator.
             ndk { abiFilters += "arm64-v8a" }
             if (hasReleaseKey) {
                 signingConfig = signingConfigs.getByName("release")
@@ -111,6 +111,8 @@ dependencies {
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.androidx.concurrent.futures.ktx)
     implementation(libs.jokobee.tts)
+    // Jokobee 1.1.0 pulls in 1.20.0, whose JNI library is only 4 KiB-aligned.
+    implementation(libs.onnxruntime.android)
     implementation(libs.okhttp)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)

@@ -8,13 +8,21 @@ export ANDROID_HOME=/path/to/android-sdk
 ./gradlew :app:testDebugUnitTest
 ```
 
-The JVM tests cover WAV round-tripping, speech chunking, prompt construction, Responses API script parsing, hard news filtering and script length enforcement. They do not load Kokoro; that needs Android.
+The JVM tests cover WAV round-tripping, speech chunking, prompt construction, Responses API script parsing, hard news filtering, script length enforcement, and pack checksums, archive paths and show ownership. They do not load Kokoro; that needs Android.
 
 Static analysis:
 
 ```bash
 ./gradlew :app:lintDebug
 ```
+
+Before uploading a signed arm64 APK, run the release check (Python 3.11+):
+
+```bash
+python3 tools/check_release.py app/build/outputs/apk/release/app-release.apk
+```
+
+It verifies APK signing, ABI and 16 KiB native library alignment, the upload size limit, and that the model and debug harness are excluded.
 
 ## Measured on the emulator
 
@@ -55,16 +63,31 @@ export ANDROID_AVD_HOME=/path/to/avd
 emulator -avd atn35 -no-window -no-audio -no-boot-anim \
   -gpu swiftshader_indirect -cores 4 -no-snapshot &
 
-# Run a 4-minute on-device show
-set -a; . ~/.config/atn/secrets.env; set +a
+# Save an OpenAI key in the debug app's Settings, then run a 4-minute show.
 adb logcat -c
-adb shell am start -n space.breixopd.atn/.DebugPipelineActivity \
-  --es key "$OPENAI_API_KEY" --ei minutes 4 --es engine device \
-  --es city "Washington, DC" --ez explicit true
+adb shell 'am start -n space.breixopd.atn/.DebugPipelineActivity \
+  --ei minutes 4 --es engine device --es city "Washington, DC" --ez explicit true'
 adb logcat -s ATN_TEST:I AndroidRuntime:E
 ```
 
-To test only the script path, add `--ez scriptOnly true`. Put `--ez` and `--ei` extras before any `--es` value that contains spaces; `am` parses extras in order.
+To test only the script path, add `--ez scriptOnly true` inside the quoted command.
+
+### Matched voice preview
+
+This renders the same fictional script through either engine, with the same speakers and
+timing, without calling OpenAI or the live-data feeds. For Azure, save the key and region
+in Settings first.
+
+```bash
+adb shell am start -n space.breixopd.atn/.DebugPipelineActivity \
+  --ez voicePreview true --es engine device
+# Use --es engine azure with the same command for the comparison.
+adb logcat -s ATN_TEST:I
+```
+
+Use the `PREVIEW DONE` path to pull the WAV as below. For a blind comparison, match output
+loudness, label the clips A and B, and compare comic timing, character distinction and
+pronunciation before revealing the engine names.
 
 A successful run ends with a `DONE` line containing the elapsed time, audio duration, realtime factor and the WAV path. Pull the file to inspect it:
 
@@ -74,7 +97,7 @@ adb exec-out run-as space.breixopd.atn cat files/shows/<id>/show.wav > /tmp/atn-
 file /tmp/atn-show.wav
 ```
 
-For Azure, add `--es engine azure --es azureKey "$AZURE_SPEECH_KEY" --es azureRegion "$AZURE_SPEECH_REGION"`. Start with a 4-minute show; Azure F0 has a monthly character limit.
+For Azure, save the Speech key and region in the debug app's Settings, then use `--es engine azure` instead of `--es engine device`. Start with a 4-minute show; Azure F0 has a monthly character limit.
 
 ### Voice model download
 
@@ -105,4 +128,4 @@ adb shell dumpsys jobscheduler | grep -A 4 space.breixopd.atn
 
 - The first on-device run loads the 92 MB Kokoro model and is much slower than later runs. The debug APK carries the weights; the release APK downloads them once in Settings.
 - The emulator uses a software GPU and is not a reliable measure of phone synthesis speed. Record the realtime factor from `ATN_TEST` on the target phone.
-- Do not put real API keys in shell history on a shared machine. Use the environment file shown above.
+- Use the app's Settings rather than passing real API keys in shell arguments or ADB intents.

@@ -19,7 +19,7 @@ Working prototype, built and installable:
   - On-device Kokoro-82M through JokobeeTTS 1.1.0 (Apache-2.0, fully offline).
   - Optional Azure Neural TTS adapter for the premium demo.
   - 24 kHz mono WAV rendering into app-private storage.
-- Offline playback through a foreground `MediaSessionService`; Bluetooth/AUX and steering-wheel controls work through Media3.
+- Offline playback through a foreground `MediaSessionService`. Bluetooth/AUX and steering-wheel controls still need a test in a real car.
 - Local audio import through the system file picker. WKTT captures stay on the device.
 - Public show packs: browse the Gitea-hosted index in **Library → Packs**, download a ZIP, verify its SHA-256 and install complete shows. Remove a pack to reclaim its space.
 - API keys encrypted with a non-exportable Android Keystore AES/GCM key.
@@ -33,12 +33,18 @@ The 56-second starter demo still uses `espeak-ng`; generated shows use Kokoro or
 1. Install the APK on the phone.
 2. Open **Settings → Voice → Download voice model**. The release APK downloads the 92 MB Kokoro weights once from the public Gitea package registry and verifies their SHA-256. Debug builds already bundle the model, so this step only appears when it is missing.
 3. Open **Settings → Script engine**, paste an OpenAI API key, keep `gpt-5.4-mini`, and save.
-4. Optional: under **Voice**, paste an Azure Speech key and region, then select Azure. Otherwise leave **On-device** selected.
+4. Optional: [set up Azure Speech](#optional-azure-voice-comparison), then enter the Speech key and region under **Settings → Voice**. Otherwise leave **On-device** selected.
 5. Set the home city, show length, explicit-language preference and live-data switches.
 6. Open **Studio → Generate show**. The first on-device run loads the Kokoro model, so give it a few minutes and keep the app open.
 7. Play the finished show from Studio or Live. Audio is local; Bluetooth/AUX works normally.
 
 The app asks for notification permission so background generation can report progress and completion. It does not need location permission; weather uses the home city.
+
+### Optional Azure voice comparison
+
+1. Create an Azure subscription at [Azure Free](https://azure.microsoft.com/free/) if you don't have one.
+2. In the [Azure portal](https://portal.azure.com/), search for **Speech services** and create a **Speech** resource. Select **Free F0** for the comparison. [Microsoft lists 500,000 neural TTS characters per month on F0](https://azure.microsoft.com/pricing/details/speech/).
+3. Open the resource's **Keys and Endpoint** page. Use **KEY 1** and the resource's region identifier (for example, `eastus`, not the endpoint URL). Use a dedicated test resource when sharing access for a preview.
 
 ## Packs
 
@@ -63,7 +69,7 @@ python3 tools/make_pack.py \
   --show /path/to/show \
   --id my-pack-2026-12 \
   --title "My Pack" \
-  --description "Two clean episodes." \
+  --description "One original ATN episode." \
   --url https://git.example/api/packages/owner/generic/atn-radio-packs/my-pack-2026-12/my-pack-2026-12.zip \
   --out /tmp/packs
 ```
@@ -94,7 +100,7 @@ The signed 0.1.0 APK is published as a public Gitea generic package:
 https://git.breixopd.space/api/packages/brei-bcb22a9e/generic/atn-radio-app/0.1.0/atn-radio-0.1.0.apk
 ```
 
-Download it on the phone and open it with the system installer. The release build ships arm64-v8a only and omits the 92 MB Kokoro weights, so the APK is about 82 MB. The weights download once on first use from the public Gitea generic package `atn-radio-model/1.1.0` and are checked against a pinned SHA-256. It is signed when a keystore properties file exists at `~/.config/atn/keystore.properties` (or the path in `ATN_KEYSTORE_PROPERTIES`):
+Download it on an arm64 phone and open it with the system installer. The release build omits the 92 MB Kokoro weights to stay under the hosting limit. Download the weights in Settings from the public Gitea generic package `atn-radio-model/1.1.0`; the app checks a pinned SHA-256 before installing them. The APK is signed when a keystore properties file exists at `~/.config/atn/keystore.properties` (or the path in `ATN_KEYSTORE_PROPERTIES`):
 
 ```properties
 storeFile=/absolute/path/to/atn-release.jks
@@ -109,6 +115,8 @@ keyPassword=…
 ```
 
 Keep the keystore and properties file outside the repository; both are ignored by `.gitignore`. Without them Gradle produces an unsigned release APK.
+
+See [build hosting](docs/BUILD-HOSTING.md) for direct cloud terminals and compute with free allowances.
 
 ## Cost
 

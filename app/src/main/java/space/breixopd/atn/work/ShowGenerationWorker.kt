@@ -11,10 +11,12 @@ import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
+import kotlinx.coroutines.CancellationException
 import space.breixopd.atn.MainActivity
 import space.breixopd.atn.R
 import space.breixopd.atn.data.SettingsRepository
 import space.breixopd.atn.net.OpenAiException
+import space.breixopd.atn.show.GenerationSetupException
 import space.breixopd.atn.show.ShowGenerator
 
 class ShowGenerationWorker(
@@ -25,7 +27,13 @@ class ShowGenerationWorker(
     override suspend fun doWork(): Result {
         val context = applicationContext
         ensureChannel(context)
-        runCatching { setForeground(foregroundInfo("Writing a fresh episode…")) }
+        try {
+            setForeground(foregroundInfo("Writing a fresh episode…"))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: IllegalStateException) {
+            return Result.retry()
+        }
 
         val settings = SettingsRepository(context).snapshot()
         if (!settings.hasOpenAiKey) {
@@ -37,6 +45,11 @@ class ShowGenerationWorker(
             val show = ShowGenerator(context).generate(settings) { }
             notify(context, "New ATN episode ready", show.meta.title)
             Result.success()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: GenerationSetupException) {
+            notify(context, "ATN needs setup", error.message.orEmpty())
+            Result.failure()
         } catch (error: OpenAiException) {
             notify(
                 context,

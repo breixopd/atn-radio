@@ -7,10 +7,13 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import space.breixopd.atn.data.AtnSettings
+import space.breixopd.atn.data.GeneratedScript
+import space.breixopd.atn.data.ScriptSegment
 import space.breixopd.atn.data.SettingsRepository
 import space.breixopd.atn.data.TtsEngine
 import space.breixopd.atn.data.VoiceModelRepository
@@ -24,7 +27,7 @@ import java.util.Locale
  * Debug-only harness for emulator and device verification. It is not part of the release APK.
  *
  * adb shell am start -n space.breixopd.atn/.DebugPipelineActivity \
- *   --es key "$OPENAI_API_KEY" --ei minutes 4 --es engine device
+ *   --ei minutes 4 --es engine device
  */
 class DebugPipelineActivity : ComponentActivity() {
 
@@ -54,6 +57,26 @@ class DebugPipelineActivity : ComponentActivity() {
             TtsEngine.AZURE
         } else {
             TtsEngine.DEVICE
+        }
+
+        if (intent.getBooleanExtra("voicePreview", false)) {
+            lifecycleScope.launch {
+                try {
+                    val settings = SettingsRepository(this@DebugPipelineActivity).snapshot()
+                    val show = ShowGenerator(this@DebugPipelineActivity)
+                        .renderPreview(settings.copy(ttsEngine = engine), voicePreview)
+                    val result = "PREVIEW DONE ${show.audioFile.absolutePath}"
+                    output.text = result
+                    Log.i(TAG, result)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    val result = "PREVIEW FAILED ${error.message}"
+                    output.text = result
+                    Log.e(TAG, result)
+                }
+            }
+            return
         }
 
         if (ttsBench) {
@@ -174,6 +197,17 @@ class DebugPipelineActivity : ComponentActivity() {
             }
         }
     }
+
+    private val voicePreview = GeneratedScript(
+        title = "ATN Studio Voice Check",
+        segments = listOf(
+            ScriptSegment("station_id", "Announcer", "This is ATN, the American Truth Network. All the truth that's fit to shout.", "announcer"),
+            ScriptSegment("monologue", "Buck Cannon", "My town bought a smart parking meter. It charged me nine bucks, asked for a tip, then sent a fucking survey.", "buck"),
+            ScriptSegment("caller", "Marcy", "Buck, I paid with quarters. The meter said it needed two-factor authentication.", "caller_female"),
+            ScriptSegment("ad", "Announcer", "Try Budget O'Clock. It tells you what time you ran out of money.", "ad_voice"),
+            ScriptSegment("standards", "Standards Department", "For the record: the meter did not ask for a tip. That was the machine that prints your damn receipt.", "standards"),
+        ),
+    )
 
     private suspend fun runTtsBench(rounds: Int, output: TextView) = withContext(Dispatchers.Default) {
         val engine = DeviceVoiceEngine(this@DebugPipelineActivity)

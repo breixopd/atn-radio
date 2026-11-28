@@ -1,15 +1,20 @@
 package space.breixopd.atn.show
 
 import android.content.Context
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import space.breixopd.atn.data.AtnSettings
 import space.breixopd.atn.data.GeneratedScript
 import space.breixopd.atn.data.ScriptSegment
 import space.breixopd.atn.data.ShowBrief
 import space.breixopd.atn.data.TtsEngine
+import space.breixopd.atn.data.VoiceModelRepository
 import space.breixopd.atn.net.NewsClient
 import space.breixopd.atn.net.OpenAiScriptClient
 import space.breixopd.atn.net.SportsClient
@@ -33,6 +38,8 @@ data class GenerationProgress(
     val error: String? = null,
 )
 
+internal class GenerationSetupException(message: String) : IOException(message)
+
 class ShowGenerator(private val context: Context) {
 
     private val showStore = ShowStore(context)
@@ -40,13 +47,34 @@ class ShowGenerator(private val context: Context) {
     suspend fun generate(
         settings: AtnSettings,
         onProgress: (GenerationProgress) -> Unit,
-    ): GeneratedShow {
-        if (settings.ttsEngine == TtsEngine.AZURE && !settings.hasAzure) {
-            throw IOException("Azure is selected but the Speech key or region is missing.")
+    ): GeneratedShow = generationLock.withLock {
+        validateVoice(settings)
+        val script = writeScript(settings, onProgress)
+        renderShow(settings, script, onProgress)
+    }
+
+    internal suspend fun renderPreview(settings: AtnSettings, script: GeneratedScript): GeneratedShow =
+        generationLock.withLock {
+            validateVoice(settings)
+            renderShow(settings, script) { }
         }
 
-        val script = writeScript(settings, onProgress)
+    private suspend fun validateVoice(settings: AtnSettings) = withContext(Dispatchers.IO) {
+        if (settings.ttsEngine == TtsEngine.AZURE && !settings.hasAzure) {
+            throw GenerationSetupException("Azure is selected but the Speech key or region is missing.")
+        }
+        if (settings.ttsEngine == TtsEngine.DEVICE && !VoiceModelRepository(context).isInstalled() &&
+            "model_quantized.onnx" !in context.assets.list("kokoro").orEmpty()
+        ) {
+            throw GenerationSetupException("Download the on-device voice model in Settings before generating a show.")
+        }
+    }
 
+    private suspend fun renderShow(
+        settings: AtnSettings,
+        script: GeneratedScript,
+        onProgress: (GenerationProgress) -> Unit,
+    ): GeneratedShow = withContext(Dispatchers.IO) {
         onProgress(
             GenerationProgress(
                 active = true,
@@ -62,8 +90,8 @@ class ShowGenerator(private val context: Context) {
             else -> DeviceVoiceEngine(context)
         }
 
-        val temp = File(context.cacheDir, "atn-render-${System.currentTimeMillis()}.wav")
-        return try {
+        val temp = File.createTempFile("atn-render-", ".wav", context.cacheDir)
+        try {
             render(script, engine, temp) { index, segment, total ->
                 onProgress(
                     GenerationProgress(
@@ -84,6 +112,7 @@ class ShowGenerator(private val context: Context) {
                 ),
             )
 
+            ensureActive()
             val show = showStore.save(script, temp, engine.label)
             onProgress(
                 GenerationProgress(
@@ -94,8 +123,9 @@ class ShowGenerator(private val context: Context) {
                 ),
             )
             show
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
-            temp.delete()
             onProgress(
                 GenerationProgress(
                     active = false,
@@ -105,6 +135,7 @@ class ShowGenerator(private val context: Context) {
             )
             throw error
         } finally {
+            temp.delete()
             engine.close()
         }
     }
@@ -180,11 +211,13 @@ class ShowGenerator(private val context: Context) {
         WavStreamWriter(output).use { writer ->
             writer.silence(350)
             script.segments.forEachIndexed { index, segment ->
+                ensureActive()
                 onSegment(index, segment, script.segments.size)
-                val text = segment.text.trim()
-                if (text.isNotEmpty()) {
+                segment.text.trim().takeIf { it.isNotEmpty() }?.let { text ->
                     val samples = try {
                         engine.synthesize(text, VoiceRole.fromKey(segment.voice), segment.speed)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
                     } catch (error: Exception) {
                         throw IOException(
                             "Voice failed on segment ${index + 1} (${segment.speaker}): ${error.message}",
@@ -208,6 +241,10 @@ class ShowGenerator(private val context: Context) {
         kind == "standards" -> 450
         kind == "close" -> 900
         else -> 300
+    }
+
+    private companion object {
+        val generationLock = Mutex()
     }
 }
 
