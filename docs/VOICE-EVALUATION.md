@@ -114,6 +114,11 @@ synthesis. This verifies that the Android native runtime and model can render
 together. It does not establish cue quality, arm64 phone throughput, or ATN
 integration.
 
+The [in-app GitHub emulator audition](https://github.com/breixopd/atn-radio/actions/runs/46215530678)
+then rendered 26.88 s of Supertonic audio through ATN's 24 kHz WAV renderer.
+[Listen to the Android render](https://git.breixopd.space/api/packages/brei-bcb22a9e/generic/atn-radio-previews/2026-11-29/atn-supertonic-android.mp3).
+The standard APK continues to offer Kokoro and the optional Azure API.
+
 Keep the first in-app Supertonic build separate from the standard sideload APK
 until the cast and phone performance are verified. The upstream static AAR's
 arm64 library alone is 24.9 MB uncompressed; adding it to the 85.6 MB 0.1.1 APK
