@@ -34,6 +34,8 @@ on GitHub. It boots a clean API 35 x86_64 emulator, checks that Studio's setup
 button opens Settings, and renders an offline Kokoro preview without API keys.
 The run uploads the UI hierarchy, WAV, and diagnostics. Prefer this runner for
 emulator and other resource-heavy checks; run only the workflow the change needs.
+The [first passing run](https://github.com/breixopd/atn-radio/actions/runs/46209405267)
+used software emulation and verified 32.98 seconds of audible mono PCM.
 
 The separate **Offline voice audition** workflow is manual so ordinary pushes
 do not spend minutes downloading models. Choose `supertonic` on Linux x64 or

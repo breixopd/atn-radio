@@ -42,12 +42,25 @@ PY
 adb shell am force-stop "$package"
 since=$(adb shell 'date "+%m-%d %H:%M:%S"' | tr -d '\r')
 adb shell am start -n "$package/.DebugPipelineActivity" --ez voicePreview true --es engine device
-path=$(
-    set +o pipefail
-    timeout 420 adb logcat -T "$since.000" -s ATN_TEST:I AndroidRuntime:E |
-        awk '/PREVIEW DONE/ { print $NF; passed=1; exit }
-             /PREVIEW FAILED|FATAL EXCEPTION/ { print > "/dev/stderr"; exit }
-             END { exit !passed }'
+path=$(python3 - "$since.000" <<'PY'
+import subprocess
+import sys
+
+command = ["timeout", "420", "adb", "logcat", "-T", sys.argv[1], "-s",
+           "ATN_TEST:I", "AndroidRuntime:E"]
+with subprocess.Popen(command, stdout=subprocess.PIPE, text=True) as log:
+    try:
+        for line in log.stdout:
+            if "PREVIEW DONE " in line:
+                print(line.partition("PREVIEW DONE ")[2].strip())
+                break
+            if "PREVIEW FAILED" in line or "FATAL EXCEPTION" in line:
+                raise SystemExit(line.strip())
+        else:
+            raise SystemExit("Android offline preview did not finish.")
+    finally:
+        log.terminate()
+PY
 )
 adb exec-out run-as "$package" cat "$path" > "$results/voice-preview.wav"
 python3 - "$results/voice-preview.wav" <<'PY'
