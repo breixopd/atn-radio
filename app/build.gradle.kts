@@ -84,6 +84,14 @@ android {
     }
 }
 
+androidComponents {
+    onVariants(selector().withBuildType("voiceLab")) { variant ->
+        // The vendor's 32-bit x86 AAR entry is dynamically linked and duplicates
+        // Kokoro's ONNX Runtime. Only the lab's two supported ABIs belong in its APK.
+        variant.packaging.jniLibs.excludes.addAll("lib/x86/**", "lib/armeabi-v7a/**")
+    }
+}
+
 // The Jokobee AAR bundles the 92 MB Kokoro model. Debug keeps it for zero-setup testing;
 // release downloads the same model once into filesDir, so strip the AAR copy from the APK.
 tasks.matching { it.name == "mergeReleaseAssets" }.configureEach {
