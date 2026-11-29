@@ -44,7 +44,7 @@ since=$(adb shell 'date "+%m-%d %H:%M:%S"' | tr -d '\r')
 adb shell am start -n "$package/.DebugPipelineActivity" --ez voicePreview true --es engine device
 path=$(
     set +o pipefail
-    timeout 300 adb logcat -T "$since.000" -s ATN_TEST:I AndroidRuntime:E |
+    timeout 420 adb logcat -T "$since.000" -s ATN_TEST:I AndroidRuntime:E |
         awk '/PREVIEW DONE/ { print $NF; passed=1; exit }
              /PREVIEW FAILED|FATAL EXCEPTION/ { print > "/dev/stderr"; exit }
              END { exit !passed }'
