@@ -1,5 +1,6 @@
 package space.breixopd.atn.data
 
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -16,7 +17,19 @@ data class ScriptSegment(
     val text: String,
     val voice: String,
     val speed: Float = 1.0f,
+    val delivery: Delivery = Delivery.NEUTRAL,
 )
+
+@Serializable
+enum class Delivery(private val pace: Float) {
+    @SerialName("neutral") NEUTRAL(1f),
+    @SerialName("heated") HEATED(1.06f),
+    @SerialName("deadpan") DEADPAN(0.94f),
+    @SerialName("hushed") HUSHED(0.9f),
+    @SerialName("excited") EXCITED(1.09f);
+
+    fun speed(base: Float): Float = (base * pace).coerceIn(0.8f, 1.22f)
+}
 
 @Serializable
 data class ScriptSource(

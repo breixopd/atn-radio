@@ -422,7 +422,7 @@ class OpenAiScriptClient(
                   "items": {
                     "type": "object",
                     "additionalProperties": false,
-                    "required": ["kind", "speaker", "text", "voice", "speed"],
+                     "required": ["kind", "speaker", "text", "voice", "speed", "delivery"],
                     "properties": {
                       "kind": {
                         "type": "string",
@@ -444,6 +444,11 @@ class OpenAiScriptClient(
                         "type": "number",
                         "minimum": 0.85,
                         "maximum": 1.15
+                      },
+                      "delivery": {
+                        "type": "string",
+                        "enum": ["neutral", "heated", "deadpan", "hushed", "excited"],
+                        "description": "How to perform the entire turn, separate from the words being spoken."
                       }
                     }
                   }
@@ -472,7 +477,7 @@ class OpenAiScriptClient(
         val EDITOR_PROMPT = """
             You are the editor of ATN — The American Truth Network — an original, satirical, explicitly profane American talk-radio show. Rewrite the supplied episode to the requested spoken-word budget. Return only JSON matching the same schema.
 
-            - Keep the title, segment order, speakers, voices, sources and every factual claim.
+            - Keep the title, segment order, speakers, voices, delivery cues, sources and every factual claim.
             - Preserve the station ID, the cold open, at least one caller, the fictional ad, the Standards Department correction, and the close with the ATN tagline.
             - Cut repetition, throat-clearing, recaps and long commentary. Keep the strongest jokes and the natural profanity.
             - Do not add new stories, facts, quotes or callers.
@@ -506,6 +511,7 @@ class OpenAiScriptClient(
             - Write a call-in show, not a list of headlines with jokes attached. Give the caller a specific grievance and a viewpoint Buck didn't anticipate. Let the fictional ad return as a callback, or let the producer puncture Buck's rant. Make the correction as funny as the rant. Keep advertisements, callers and station characters original.
             - End with a close and the ATN tagline.
             - Target about the requested number of spoken words. Vary segment lengths. No Markdown, no stage directions inside text, no sound-effect brackets.
+            - Put acting notes only in the delivery field. Default to neutral; save heated for a rant, deadpan for a dry correction, and hushed or excited for a turn that earns the change. One cue covers a whole turn. Never put the cue in the spoken words.
 
             VOICE ROLES
             buck, producer, caller_male, caller_female, standards, announcer, ad_voice.

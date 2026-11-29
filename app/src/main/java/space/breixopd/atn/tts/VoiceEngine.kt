@@ -19,6 +19,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import space.breixopd.atn.data.VoiceModelRepository
+import space.breixopd.atn.data.Delivery
 import space.breixopd.atn.net.atnHttp
 import java.io.File
 import java.io.IOException
@@ -30,13 +31,13 @@ enum class VoiceRole(
     val deviceVoice: String,
     val azureVoice: String,
 ) {
-    BUCK("buck", "am_michael", "en-US-AndrewMultilingualNeural"),
+    BUCK("buck", "am_michael", "en-US-DavisNeural"),
     PRODUCER("producer", "af_nicole", "en-US-AvaMultilingualNeural"),
     CALLER_MALE("caller_male", "am_puck", "en-US-BrianNeural"),
     CALLER_FEMALE("caller_female", "af_sarah", "en-US-JennyNeural"),
     STANDARDS("standards", "af_jessica", "en-US-EmmaMultilingualNeural"),
     ANNOUNCER("announcer", "am_onyx", "en-US-AriaNeural"),
-    AD("ad_voice", "am_santa", "en-US-DavisNeural"),
+    AD("ad_voice", "am_santa", "en-US-GuyNeural"),
     ;
 
     companion object {
@@ -48,7 +49,12 @@ enum class VoiceRole(
 interface VoiceEngine {
     val label: String
 
-    suspend fun synthesize(text: String, role: VoiceRole, speed: Float): FloatArray
+    suspend fun synthesize(
+        text: String,
+        role: VoiceRole,
+        speed: Float,
+        delivery: Delivery = Delivery.NEUTRAL,
+    ): FloatArray
 
     fun close()
 }
@@ -67,7 +73,7 @@ class DeviceVoiceEngine(private val context: Context) : VoiceEngine {
 
     private val appContext = context.applicationContext
 
-    override suspend fun synthesize(text: String, role: VoiceRole, speed: Float): FloatArray {
+    override suspend fun synthesize(text: String, role: VoiceRole, speed: Float, delivery: Delivery): FloatArray {
         val tts = KokoroHolder.get(appContext)
         val catalog = tts.voices ?: error("Kokoro voice catalog is unavailable.")
         val voice = (
@@ -79,11 +85,12 @@ class DeviceVoiceEngine(private val context: Context) : VoiceEngine {
             ) ?: error("No English Kokoro voice is installed.")
 
         val chunks = splitForSpeech(text)
+        val directedSpeed = delivery.speed(speed)
         val output = if (chunks.size > 1) FloatSamples(chunks.size * ATN_SAMPLE_RATE) else null
         chunks.forEachIndexed { index, chunk ->
             val started = System.currentTimeMillis()
             val samples = withContext(Dispatchers.Default) {
-                tts.synthesize(chunk, voice.lang, voice, speed)
+                tts.synthesize(chunk, voice.lang, voice, directedSpeed)
             }
             Log.i(
                 TAG,
@@ -203,7 +210,7 @@ class AzureVoiceEngine(
     override val label: String = "Azure Neural TTS"
     private val speechRegion = region.trim().lowercase(java.util.Locale.ROOT)
 
-    override suspend fun synthesize(text: String, role: VoiceRole, speed: Float): FloatArray =
+    override suspend fun synthesize(text: String, role: VoiceRole, speed: Float, delivery: Delivery): FloatArray =
         withContext(Dispatchers.IO) {
             if (key.isBlank() || region.isBlank()) {
                 throw IOException("Azure Speech key and region are required.")
@@ -213,35 +220,25 @@ class AzureVoiceEngine(
             }
             val chunks = splitForSpeech(text, maxChars = 1_600)
             if (chunks.size == 1) {
-                return@withContext normalizeSpeechInPlace(requestChunk(chunks.single(), role, speed))
+                return@withContext normalizeSpeechInPlace(requestChunk(chunks.single(), role, speed, delivery))
             }
             val output = FloatSamples(chunks.size * 24_000)
             chunks.forEachIndexed { index, chunk ->
                 ensureActive()
-                output.append(requestChunk(chunk, role, speed))
+                output.append(requestChunk(chunk, role, speed, delivery))
                 if (index != chunks.lastIndex) output.silence(ATN_SAMPLE_RATE * 140 / 1000)
             }
             normalizeSpeechInPlace(output.toFloatArray())
         }
 
-    private fun requestChunk(text: String, role: VoiceRole, speed: Float): FloatArray {
-        val percent = ((speed - 1f) * 100f).roundToInt()
-        val rate = if (percent >= 0) "+$percent%" else "$percent%"
-        val ssml = """
-            <speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="en-US">
-              <voice name="${role.azureVoice}">
-                <prosody rate="$rate">${escapeXml(text)}</prosody>
-              </voice>
-            </speak>
-        """.trimIndent()
-
+    private fun requestChunk(text: String, role: VoiceRole, speed: Float, delivery: Delivery): FloatArray {
         val request = Request.Builder()
             .url("https://$speechRegion.tts.speech.microsoft.com/cognitiveservices/v1")
             .header("Ocp-Apim-Subscription-Key", key)
             .header("Content-Type", "application/ssml+xml")
             .header("X-Microsoft-OutputFormat", "riff-24khz-16bit-mono-pcm")
             .header("User-Agent", "ATNRadio")
-            .post(ssml.toRequestBody(SSML_MEDIA))
+            .post(azureSsml(text, role, speed, delivery).toRequestBody(SSML_MEDIA))
             .build()
 
         speechHttp.newCall(request).execute().use { response ->
@@ -265,14 +262,32 @@ class AzureVoiceEngine(
         val REGION_ID = Regex("[a-z0-9]{1,32}")
         val speechHttp = atnHttp.newBuilder().followRedirects(false).build()
         val SSML_MEDIA = "application/ssml+xml".toMediaType()
-
-        fun escapeXml(text: String): String = text
-            .replace("&", "&amp;")
-            .replace("<", "&lt;")
-            .replace(">", "&gt;")
-            .replace("\"", "&quot;")
-            .replace("'", "&apos;")
     }
+}
+
+internal fun azureSsml(text: String, role: VoiceRole, speed: Float, delivery: Delivery): String {
+    // Azure only supports express-as styles on particular voices. Keep the voice
+    // fixed when a cue changes and use pacing alone for unsupported styles.
+    val style = when (role) {
+        VoiceRole.BUCK, VoiceRole.CALLER_FEMALE, VoiceRole.ANNOUNCER, VoiceRole.AD -> when (delivery) {
+            Delivery.HEATED -> "angry"
+            Delivery.HUSHED -> "whispering"
+            Delivery.EXCITED -> "excited"
+            else -> null
+        }
+        else -> null
+    }
+    val rate = ((delivery.speed(speed) - 1f) * 100f).roundToInt()
+    val spoken = text.replace("&", "&amp;")
+        .replace("<", "&lt;").replace(">", "&gt;")
+        .replace("\"", "&quot;").replace("'", "&apos;")
+    val prosody = "<prosody rate=\"${if (rate >= 0) "+" else ""}$rate%\">$spoken</prosody>"
+    val line = if (style == null) prosody else "<mstts:express-as style=\"$style\">$prosody</mstts:express-as>"
+    return """
+        <speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xmlns:mstts="https://www.w3.org/2001/mstts" xml:lang="en-US">
+          <voice name="${role.azureVoice}">$line</voice>
+        </speak>
+    """.trimIndent()
 }
 
 fun splitForSpeech(text: String, maxChars: Int = 360): List<String> {

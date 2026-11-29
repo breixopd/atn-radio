@@ -15,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import space.breixopd.atn.data.GeneratedScript
+import space.breixopd.atn.data.Delivery
 import space.breixopd.atn.data.ScriptSegment
 import space.breixopd.atn.show.ShowGenerator
 import space.breixopd.atn.tts.ATN_SAMPLE_RATE
@@ -64,7 +65,7 @@ private class SupertonicAudition(private val modelDir: File) : VoiceEngine {
     override val label = "Supertonic INT8 audition"
     private var runtime: OfflineTts? = null
 
-    override suspend fun synthesize(text: String, role: VoiceRole, speed: Float): FloatArray =
+    override suspend fun synthesize(text: String, role: VoiceRole, speed: Float, delivery: Delivery): FloatArray =
         withContext(Dispatchers.Default) {
             val engine = runtime ?: createRuntime().also { runtime = it }
             val speaker = when (role) {
@@ -74,7 +75,7 @@ private class SupertonicAudition(private val modelDir: File) : VoiceEngine {
                 else -> 1
             }
             val audio = engine.generateWithConfig(
-                text, GenerationConfig(sid = speaker, speed = speed, numSteps = 4, extra = mapOf("lang" to "en")),
+                text, GenerationConfig(sid = speaker, speed = delivery.speed(speed), numSteps = 4, extra = mapOf("lang" to "en")),
             )
             check(audio.sampleRate == 44_100 && audio.samples.isNotEmpty()) { "No usable Supertonic audio." }
             normalizeSpeechInPlace(resampleForAtn(audio.samples))

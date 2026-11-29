@@ -51,9 +51,16 @@ talk-radio persona in the writing and direction, not a real host's impersonation
 ## Performance direction
 
 Give a script turn a separate delivery field, e.g. `{"text":"They moved it again.",
-"delivery":"angry"}`. Keep it optional for archived scripts. Split a turn only where
+"delivery":"heated"}`. Keep it optional for archived scripts. Split a turn only where
 the performance changes. Then translate the cue per engine and ignore unsupported
 cues rather than reading them aloud. Pauses and studio effects can be mixed locally.
+
+The script schema now supports `neutral`, `heated`, `deadpan`, `hushed`, and
+`excited`. Kokoro interprets these as pacing changes only. Where the selected
+Azure voice supports them, ATN uses documented `angry`, `whispering`, and
+`excited` styles without switching voices. This is separate from Supertonic's
+native vocalizations such as sighs and laughs. Old scripts play with neutral
+delivery.
 
 | Engine | What it can do | Cost or constraint |
 | --- | --- | --- |

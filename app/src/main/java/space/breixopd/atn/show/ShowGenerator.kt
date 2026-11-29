@@ -259,7 +259,7 @@ class ShowGenerator(private val context: Context) {
                 onSegment(index, segment, script.segments.size)
                 segment.text.trim().takeIf { it.isNotEmpty() }?.let { text ->
                     val samples = try {
-                        engine.synthesize(text, VoiceRole.fromKey(segment.voice), segment.speed)
+                        engine.synthesize(text, VoiceRole.fromKey(segment.voice), segment.speed, segment.delivery)
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (error: Exception) {
