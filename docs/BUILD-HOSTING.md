@@ -29,6 +29,12 @@ minutes on private plans. Gitea remains the source of truth; the GitHub copy
 needs an authorized write credential, but the workflow needs no provider or
 signing keys.
 
+For Android runtime checks, use the manual **Android emulator smoke** workflow
+on GitHub. It boots a clean API 35 x86_64 emulator, checks that Studio's setup
+button opens Settings, and renders an offline Kokoro preview without API keys.
+The run uploads the UI hierarchy, WAV, and diagnostics. Prefer this runner for
+emulator and other resource-heavy checks; run only the workflow the change needs.
+
 The separate **Offline voice audition** workflow is manual so ordinary pushes
 do not spend minutes downloading models. Choose `supertonic` on Linux x64 or
 Arm64 to generate vocal-cue WAVs and timing metrics. Choose `neutts` on x64 to
