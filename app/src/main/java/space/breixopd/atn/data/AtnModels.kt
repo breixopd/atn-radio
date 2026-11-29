@@ -65,7 +65,7 @@ data class ShowBrief(
             appendLine("- No live weather available. Do not invent a forecast; keep the weather line generic.")
         } else {
             appendLine(
-                "- ${weather.temperatureF}°F and ${weather.condition}; high ${weather.highF}°F, " +
+                "- In ${weather.place}: ${weather.temperatureF}°F and ${weather.condition}; high ${weather.highF}°F, " +
                     "low ${weather.lowF}°F, ${weather.precipitationChance}% chance of precipitation.",
             )
         }

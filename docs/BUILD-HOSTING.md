@@ -37,6 +37,13 @@ emulator and other resource-heavy checks; run only the workflow the change needs
 The [first passing run](https://github.com/breixopd/atn-radio/actions/runs/46209405267)
 used software emulation and verified 32.98 seconds of audible mono PCM.
 
+Set `voice_lab=true` on the same workflow to build and run the separate
+`space.breixopd.atn.voicelab` APK. CI downloads and verifies the pinned sherpa
+runtime and Supertonic weights, then loads the files into the lab app. The
+audition uses ATN's normal audio assembly, two threads, four steps, and
+test lines with `<sigh>` and `<laugh>`. This option does not add the model
+or sherpa runtime to the published standard APK.
+
 The separate **Offline voice audition** workflow is manual so ordinary pushes
 do not spend minutes downloading models. Choose `supertonic` on Linux x64 or
 Arm64 to generate vocal-cue WAVs and timing metrics. Choose `neutts` on x64 to

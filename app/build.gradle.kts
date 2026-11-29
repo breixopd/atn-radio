@@ -7,6 +7,8 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+val sherpaAar = providers.environmentVariable("ATN_SHERPA_AAR").orNull
+
 android {
     namespace = "space.breixopd.atn"
     compileSdk = 35
@@ -53,6 +55,14 @@ android {
                 signingConfig = signingConfigs.getByName("release")
             }
         }
+        if (sherpaAar != null) {
+            create("voiceLab") {
+                initWith(getByName("debug"))
+                applicationIdSuffix = ".voicelab"
+                matchingFallbacks += "debug"
+                ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+            }
+        }
     }
 
     compileOptions {
@@ -87,6 +97,7 @@ tasks.matching { it.name == "mergeReleaseAssets" }.configureEach {
 }
 
 dependencies {
+    if (sherpaAar != null) add("voiceLabImplementation", files(sherpaAar))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.ktx)

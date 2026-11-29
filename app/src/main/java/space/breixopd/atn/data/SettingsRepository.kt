@@ -12,6 +12,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.json.Json
 import java.io.IOException
 import java.security.KeyStore
 import javax.crypto.Cipher
@@ -37,6 +38,8 @@ data class AtnSettings(
     val showMinutes: Int = 12,
     val liveNews: Boolean = true,
     val liveWeather: Boolean = true,
+    val useDeviceArea: Boolean = false,
+    val deviceArea: LocalArea? = null,
     val liveSports: Boolean = true,
     val autoGenerate: Boolean = false,
 ) {
@@ -67,6 +70,9 @@ class SettingsRepository(private val context: Context) {
             showMinutes = prefs[Keys.SHOW_MINUTES] ?: 12,
             liveNews = prefs[Keys.LIVE_NEWS] ?: true,
             liveWeather = prefs[Keys.LIVE_WEATHER] ?: true,
+            useDeviceArea = prefs[Keys.USE_DEVICE_AREA] ?: false,
+            deviceArea = prefs[Keys.DEVICE_AREA]
+                ?.let { runCatching { Json.decodeFromString<LocalArea>(it) }.getOrNull() },
             liveSports = prefs[Keys.LIVE_SPORTS] ?: true,
             autoGenerate = prefs[Keys.AUTO_GENERATE] ?: false,
         )
@@ -112,6 +118,19 @@ class SettingsRepository(private val context: Context) {
         context.atnDataStore.edit { it[Keys.LIVE_WEATHER] = enabled }
     }
 
+    suspend fun setUseDeviceArea(enabled: Boolean) {
+        context.atnDataStore.edit {
+            it[Keys.USE_DEVICE_AREA] = enabled
+            if (!enabled) it.remove(Keys.DEVICE_AREA)
+        }
+    }
+
+    suspend fun saveDeviceArea(area: LocalArea) {
+        context.atnDataStore.edit {
+            if (it[Keys.USE_DEVICE_AREA] == true) it[Keys.DEVICE_AREA] = Json.encodeToString(LocalArea.serializer(), area)
+        }
+    }
+
     suspend fun setLiveSports(enabled: Boolean) {
         context.atnDataStore.edit { it[Keys.LIVE_SPORTS] = enabled }
     }
@@ -131,6 +150,8 @@ class SettingsRepository(private val context: Context) {
         val SHOW_MINUTES = intPreferencesKey("show_minutes")
         val LIVE_NEWS = booleanPreferencesKey("live_news")
         val LIVE_WEATHER = booleanPreferencesKey("live_weather")
+        val USE_DEVICE_AREA = booleanPreferencesKey("use_device_area")
+        val DEVICE_AREA = stringPreferencesKey("device_area")
         val LIVE_SPORTS = booleanPreferencesKey("live_sports")
         val AUTO_GENERATE = booleanPreferencesKey("auto_generate")
     }

@@ -10,6 +10,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import space.breixopd.atn.data.WeatherReport
+import space.breixopd.atn.data.LocalArea
 import java.net.URLEncoder
 import kotlin.math.roundToInt
 
@@ -19,6 +20,14 @@ class WeatherClient {
 
     suspend fun fetch(city: String): WeatherReport? = withContext(Dispatchers.IO) {
         val place = geocode(city) ?: return@withContext null
+        forecast(place)
+    }
+
+    internal suspend fun fetch(location: LocalArea): WeatherReport? = withContext(Dispatchers.IO) {
+        forecast(GeoPlace(location.latitude, location.longitude, location.locality ?: "your current area"))
+    }
+
+    private fun forecast(place: GeoPlace): WeatherReport? {
         val url = buildString {
             append("https://api.open-meteo.com/v1/forecast?latitude=")
             append(place.latitude)
@@ -30,12 +39,12 @@ class WeatherClient {
         }
         val body = fetchText(url)
         val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
-            ?: return@withContext null
-        val current = root["current"]?.jsonObject ?: return@withContext null
+            ?: return null
+        val current = root["current"]?.jsonObject ?: return null
         val daily = root["daily"]?.jsonObject
 
         val temperature = current["temperature_2m"]?.jsonPrimitive?.doubleOrNull
-            ?.roundToInt() ?: return@withContext null
+            ?.roundToInt() ?: return null
         val code = current["weather_code"]?.jsonPrimitive?.intOrNull ?: 0
         val high = daily?.get("temperature_2m_max")?.jsonArray?.firstOrNull()
             ?.jsonPrimitive?.doubleOrNull?.roundToInt() ?: temperature
@@ -44,7 +53,7 @@ class WeatherClient {
         val precipitation = daily?.get("precipitation_probability_max")?.jsonArray?.firstOrNull()
             ?.jsonPrimitive?.intOrNull ?: 0
 
-        WeatherReport(
+        return WeatherReport(
             place = place.displayName,
             temperatureF = temperature,
             condition = describe(code),

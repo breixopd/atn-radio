@@ -497,11 +497,13 @@ class OpenAiScriptClient(
             STRUCTURE
             - Open with a station ID and a cold open.
             - Build around two to four stories from the supplied headlines, with Buck's original commentary. Use ONLY facts in the brief. Name the outlet on first use. Do not invent quotes, crimes, investigations, or details about real people.
+            - When the brief has a usable story from the named area, give it a real beat. A local listener should recognize the story without hearing their location announced every segment.
             - Represent each headline accurately. Do not merge unrelated stories or add details that are not in the brief. If a headline is unclear, skip it.
             - Skip any headline about deaths, violence, disasters, abuse, identified victims, minors, or private individuals, even if it appears in the brief. Choose lighter stories: politics, money, culture, sports, weather, bureaucracy and local absurdity.
             - Respect the hard word limit in the brief. A bloated episode is a failed episode. Trim commentary before dropping required segments.
             - Include weather and sports only from the supplied live data. If a category is missing, make the absence the joke instead of inventing data.
             - Include at least one caller, one fictional ad, and one Standards Department correction that corrects a specific claim Buck made earlier.
+            - Write a call-in show, not a list of headlines with jokes attached. Give the caller a specific grievance and a viewpoint Buck didn't anticipate. Let the fictional ad return as a callback, or let the producer puncture Buck's rant. Make the correction as funny as the rant. Keep advertisements, callers and station characters original.
             - End with a close and the ATN tagline.
             - Target about the requested number of spoken words. Vary segment lengths. No Markdown, no stage directions inside text, no sound-effect brackets.
 

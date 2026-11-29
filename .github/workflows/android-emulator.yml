@@ -2,6 +2,11 @@ name: Android emulator smoke
 
 on:
   workflow_dispatch:
+    inputs:
+      voice_lab:
+        description: Also test the experimental Supertonic INT8 engine in ATN
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -13,7 +18,7 @@ concurrency:
 jobs:
   smoke:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,10 +42,28 @@ jobs:
             mode=off
           fi
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
-      - name: Build debug APK
+      - name: Prepare pinned voice lab assets
+        if: inputs.voice_lab
+        run: |
+          set -euo pipefail
+          assets="$RUNNER_TEMP/atn-voice-lab"
+          mkdir -p "$assets"
+          curl -fsSL --max-time 120 'https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-static-link-onnxruntime-2.0.3.aar' -o "$assets/sherpa.aar"
+          model=sherpa-onnx-supertonic-3-tts-int8-2026-05-11
+          curl -fsSL --max-time 120 "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/$model.tar.bz2" -o "$assets/model.tar.bz2"
+          printf '%s  %s\n' \
+            7744a3a8f08f017d59c2d8ed8d9b700345561f5abe9f4e06dc6eaef3a0b977b4 "$assets/sherpa.aar" \
+            82fa96f91c4ef8abaae3a14a3f4153facf88bed821d1f7331cec2700f432c427 "$assets/model.tar.bz2" | sha256sum --check
+          tar -xjf "$assets/model.tar.bz2" -C "$assets" --no-same-owner
+          echo "ATN_SHERPA_AAR=$assets/sherpa.aar" >> "$GITHUB_ENV"
+          echo "ATN_SUPERTONIC_MODEL=$assets/$model" >> "$GITHUB_ENV"
+      - name: Test and build the requested APKs
         env:
           ATN_MAVEN_CENTRAL_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
-        run: ./gradlew --no-daemon --max-workers=2 :app:assembleDebug
+        run: |
+          tasks=(:app:testDebugUnitTest :app:lintDebug :app:assembleDebug)
+          if [[ -n "${ATN_SHERPA_AAR:-}" ]]; then tasks+=(:app:assembleVoiceLab); fi
+          ./gradlew --no-daemon --max-workers=2 "${tasks[@]}"
       - name: Check Studio and render offline audio
         uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:

@@ -54,9 +54,9 @@ ESPN ──────> scoreboard ───┘                         │
 
 ### 1. Brief builder
 
-- Weather: Open-Meteo current conditions and daily forecast for the configured home city. No key or location permission. GPS weather is not implemented.
+- Weather: Open-Meteo current conditions and daily forecast for Home city, or a rounded phone location when enabled. ATN captures location only while in use. WorkManager uses a saved area up to 24 hours old and fetches current data at render time.
 - Sports: ESPN public scoreboard endpoints for configured leagues. Scores only; no logos or article text.
-- News: RSS/Atom feeds and Google News RSS. Store headline, outlet, URL, publication time and a short extract. Never reproduce the article.
+- News: Google News RSS keeps room for up to four nearby stories when the national feed is full. Nearby searches use the phone's reverse-geocoded city where available, or Home city. Store headline, outlet, URL and publication time.
 - Brief contains only verified facts, source links, and a “do not claim” list.
 
 ### 2. Script generator
@@ -169,7 +169,7 @@ If a daily 30-minute show exceeds the Azure free tier, the overage is about $3�
 - TTS quota exhausted: switch configured segments to on-device voice; warn in Studio.
 - Cloud profanity refusal: retry that line with the on-device voice, not a bleep.
 - Bad script JSON: repair/retry once, then fall back to a cached evergreen segment.
-- Missing location permission: use the last known location or a configured home city.
+- Missing location permission, disabled location services, or expired stored area: use Home city. Scheduled runs do not request background location.
 
 ## Roadmap
 

@@ -12,7 +12,7 @@ Working prototype, built and installable:
 
 - Native Android app (Kotlin, Jetpack Compose, Media3), API 26+.
 - On-demand and background episode generation:
-  - Open-Meteo weather for the home city.
+  - Open-Meteo weather for the home city or an opted-in phone location.
   - ESPN public scoreboards for NFL, college football, NBA, NHL and MLB.
   - Google News RSS headlines, with source links.
   - OpenAI Responses API with a strict episode JSON schema.
@@ -23,7 +23,7 @@ Working prototype, built and installable:
 - Local audio import through the system file picker. WKTT captures stay on the device.
 - Public show packs: browse the Gitea-hosted index in **Library → Packs**, download a ZIP, verify its SHA-256 and install complete shows. Remove a pack to reclaim its space.
 - API keys encrypted with a non-exportable Android Keystore AES/GCM key.
-- Daily generation at 6:00 AM through WorkManager, with a notification when a show is ready.
+- Optional daily generation around 6:00 AM through WorkManager. It waits for a network connection and skips generation if a manually made episode is already ready that day.
 - Station UI: Live, Library, Studio, Settings.
 
 The 56-second starter demo still uses `espeak-ng`; generated shows use Kokoro or Azure.
@@ -34,11 +34,11 @@ The 56-second starter demo still uses `espeak-ng`; generated shows use Kokoro or
 2. Open **Settings → Voice → Download voice model**. The release APK downloads the 92 MB Kokoro weights once from the public Gitea package registry and verifies their SHA-256. Debug builds already bundle the model, so this step only appears when it is missing.
 3. Open **Settings → Script engine**, paste an OpenAI API key, keep `gpt-5.4-mini`, and save.
 4. Optional: [set up Azure Speech](#optional-azure-voice-comparison), then enter the Speech key and region under **Settings → Voice**. Otherwise leave **On-device** selected.
-5. Set the home city, show length, explicit-language preference and live-data switches.
+5. Set the home city, show length, explicit-language preference and live-data switches. For local news and weather while traveling, turn on **Use phone location** and allow location while using ATN.
 6. Open **Studio → Generate show**. The first on-device run loads the Kokoro model, so give it a few minutes and keep the app open.
 7. Play the finished show from Studio or Live. Audio is local; Bluetooth/AUX works normally.
 
-The app asks for notification permission so background generation can report progress and completion. It does not need location permission; weather uses the home city.
+Location is optional. **Use phone location** requests permission only while ATN is in use. ATN keeps one rounded area and city on the phone for up to 24 hours of reuse; manual generation tries to refresh it, while scheduled generation uses the saved area and still fetches fresh feeds. When location is disabled, permission is denied, or the saved area is stale, the show uses Home city. Turning the ATN setting off clears the saved area. The forecast provider receives rounded coordinates; news search receives a city or region; the script provider receives the place name and weather summary, never coordinates.
 
 ### Optional Azure voice comparison
 

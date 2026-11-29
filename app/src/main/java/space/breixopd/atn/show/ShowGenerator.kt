@@ -10,11 +10,15 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import space.breixopd.atn.data.AtnSettings
+import space.breixopd.atn.data.LocalArea
 import space.breixopd.atn.data.GeneratedScript
 import space.breixopd.atn.data.ScriptSegment
 import space.breixopd.atn.data.ShowBrief
 import space.breixopd.atn.data.TtsEngine
 import space.breixopd.atn.data.VoiceModelRepository
+import space.breixopd.atn.data.SettingsRepository
+import space.breixopd.atn.data.currentLocalArea
+import space.breixopd.atn.data.deviceLocationAvailable
 import space.breixopd.atn.net.NewsClient
 import space.breixopd.atn.net.OpenAiScriptClient
 import space.breixopd.atn.net.SportsClient
@@ -27,6 +31,8 @@ import space.breixopd.atn.tts.WavStreamWriter
 import java.io.File
 import java.io.IOException
 import java.text.SimpleDateFormat
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.Date
 import java.util.Locale
 
@@ -46,18 +52,31 @@ class ShowGenerator(private val context: Context) {
 
     suspend fun generate(
         settings: AtnSettings,
+        refreshLocation: Boolean = false,
         onProgress: (GenerationProgress) -> Unit,
     ): GeneratedShow = generationLock.withLock {
         validateVoice(settings)
-        val script = writeScript(settings, onProgress)
-        renderShow(settings, script, onProgress)
+        val script = writeScript(settings, refreshLocation, onProgress)
+        renderShow(script, createVoice(settings), onProgress = onProgress)
+    }
+
+    suspend fun generateDaily(settings: AtnSettings): GeneratedShow? = generationLock.withLock {
+        val today = LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        if (withContext(Dispatchers.IO) { showStore.hasGeneratedSince(today) }) {
+            return@withLock null
+        }
+        validateVoice(settings)
+        renderShow(writeScript(settings) { }, createVoice(settings)) { }
     }
 
     internal suspend fun renderPreview(settings: AtnSettings, script: GeneratedScript): GeneratedShow =
         generationLock.withLock {
             validateVoice(settings)
-            renderShow(settings, script) { }
+            renderShow(script, createVoice(settings), preview = true) { }
         }
+
+    internal suspend fun renderPreview(script: GeneratedScript, engine: VoiceEngine): GeneratedShow =
+        generationLock.withLock { renderShow(script, engine, preview = true) { } }
 
     private suspend fun validateVoice(settings: AtnSettings) = withContext(Dispatchers.IO) {
         if (settings.ttsEngine == TtsEngine.AZURE && !settings.hasAzure) {
@@ -70,25 +89,25 @@ class ShowGenerator(private val context: Context) {
         }
     }
 
+    private fun createVoice(settings: AtnSettings): VoiceEngine = when (settings.ttsEngine) {
+        TtsEngine.AZURE -> AzureVoiceEngine(settings.azureKey, settings.azureRegion)
+        TtsEngine.DEVICE -> DeviceVoiceEngine(context)
+    }
+
     private suspend fun renderShow(
-        settings: AtnSettings,
         script: GeneratedScript,
+        engine: VoiceEngine,
+        preview: Boolean = false,
         onProgress: (GenerationProgress) -> Unit,
     ): GeneratedShow = withContext(Dispatchers.IO) {
         onProgress(
             GenerationProgress(
                 active = true,
                 stage = "Casting voices",
-                detail = "${script.segments.size} segments · ${settings.ttsEngine.displayName}",
+                detail = "${script.segments.size} segments · ${engine.label}",
                 percent = 0.26f,
             ),
         )
-
-        val engine = when {
-            settings.ttsEngine == TtsEngine.AZURE ->
-                AzureVoiceEngine(settings.azureKey, settings.azureRegion)
-            else -> DeviceVoiceEngine(context)
-        }
 
         val temp = File.createTempFile("atn-render-", ".wav", context.cacheDir)
         try {
@@ -113,7 +132,7 @@ class ShowGenerator(private val context: Context) {
             )
 
             ensureActive()
-            val show = showStore.save(script, temp, engine.label)
+            val show = showStore.save(script, temp, engine.label, preview)
             onProgress(
                 GenerationProgress(
                     active = false,
@@ -143,6 +162,7 @@ class ShowGenerator(private val context: Context) {
     /** Script stage only, shared with the debug harness for fast prompt and length checks. */
     internal suspend fun writeScript(
         settings: AtnSettings,
+        refreshLocation: Boolean = false,
         onProgress: (GenerationProgress) -> Unit,
     ): GeneratedScript {
         if (!settings.hasOpenAiKey) {
@@ -152,17 +172,20 @@ class ShowGenerator(private val context: Context) {
         onProgress(GenerationProgress(active = true, stage = "Gathering live data", percent = 0.02f))
 
         val brief = coroutineScope {
+            val area = async { resolveArea(settings, refreshLocation) }
             val weather = async {
-                if (!settings.liveWeather) null
-                else runCatching { WeatherClient().fetch(settings.homeCity) }.getOrNull()
+                if (!settings.liveWeather) return@async null
+                val client = WeatherClient()
+                val nearby = area.await()?.let { local -> optionalFeed { client.fetch(local) } }
+                nearby ?: optionalFeed { client.fetch(settings.homeCity) }
             }
             val scores = async {
                 if (!settings.liveSports) emptyList()
-                else runCatching { SportsClient().fetch() }.getOrDefault(emptyList())
+                else optionalFeed { SportsClient().fetch() }.orEmpty()
             }
             val headlines = async {
                 if (!settings.liveNews) emptyList()
-                else runCatching { NewsClient().fetch(settings.homeCity) }.getOrDefault(emptyList())
+                else optionalFeed { NewsClient().fetch(area.await()?.locality ?: settings.homeCity) }.orEmpty()
             }
             val weatherReport = weather.await()
             ShowBrief(
@@ -170,7 +193,7 @@ class ShowGenerator(private val context: Context) {
                     "EEEE, MMMM d, yyyy 'at' h:mm a",
                     Locale.US,
                 ).format(Date()),
-                place = weatherReport?.place ?: settings.homeCity,
+                place = area.await()?.locality ?: settings.homeCity,
                 weather = weatherReport,
                 scores = scores.await(),
                 headlines = headlines.await(),
@@ -200,6 +223,27 @@ class ShowGenerator(private val context: Context) {
             ),
         )
         return script
+    }
+
+    private suspend fun resolveArea(settings: AtnSettings, refresh: Boolean): LocalArea? {
+        if (!settings.useDeviceArea || (!settings.liveWeather && !settings.liveNews) ||
+            !deviceLocationAvailable(context)
+        ) return null
+        if (refresh) {
+            currentLocalArea(context)?.let { fresh ->
+                SettingsRepository(context).saveDeviceArea(fresh)
+                return fresh
+            }
+        }
+        return settings.deviceArea?.takeIf { it.isFresh(System.currentTimeMillis()) }
+    }
+
+    private suspend fun <T> optionalFeed(fetch: suspend () -> T): T? = try {
+        fetch()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        null
     }
 
     private suspend fun render(
@@ -247,9 +291,3 @@ class ShowGenerator(private val context: Context) {
         val generationLock = Mutex()
     }
 }
-
-private val TtsEngine.displayName: String
-    get() = when (this) {
-        TtsEngine.DEVICE -> "On-device Kokoro"
-        TtsEngine.AZURE -> "Azure Neural TTS"
-    }

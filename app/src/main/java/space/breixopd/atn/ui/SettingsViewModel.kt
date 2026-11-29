@@ -3,6 +3,7 @@ package space.breixopd.atn.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -12,6 +13,7 @@ import space.breixopd.atn.data.SettingsRepository
 import space.breixopd.atn.data.TtsEngine
 import space.breixopd.atn.data.VoiceModelRepository
 import space.breixopd.atn.data.VoiceModelState
+import space.breixopd.atn.data.currentLocalArea
 import space.breixopd.atn.work.GenerationScheduler
 
 class SettingsViewModel(application: Application) : AndroidViewModel(application) {
@@ -27,6 +29,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message.asStateFlow()
+    private var areaRefresh: Job? = null
 
     init {
         viewModelScope.launch {
@@ -102,6 +105,24 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { repository.setLiveWeather(enabled) }
     }
 
+    fun setUseDeviceArea(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setUseDeviceArea(enabled)
+            if (enabled) refreshDeviceArea(force = true) else areaRefresh?.cancel()
+        }
+    }
+
+    fun refreshDeviceArea(force: Boolean = false) {
+        if (areaRefresh?.isActive == true) return
+        areaRefresh = viewModelScope.launch {
+            val settings = repository.snapshot()
+            if (!settings.useDeviceArea || (!settings.liveNews && !settings.liveWeather)) return@launch
+            val age = settings.deviceArea?.let { System.currentTimeMillis() - it.capturedAt }
+            if (!force && age != null && age in 0..900_000L) return@launch
+            currentLocalArea(getApplication())?.let { repository.saveDeviceArea(it) }
+        }
+    }
+
     fun setLiveSports(enabled: Boolean) {
         viewModelScope.launch { repository.setLiveSports(enabled) }
     }
@@ -111,7 +132,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
             repository.setAutoGenerate(enabled)
             if (enabled) {
                 GenerationScheduler.schedule(getApplication())
-                _message.value = "Daily generation scheduled for 6:00 AM."
+                _message.value = "Daily generation starts around 6:00 AM when online, if no show is ready."
             } else {
                 GenerationScheduler.cancel(getApplication())
                 _message.value = "Daily generation turned off."

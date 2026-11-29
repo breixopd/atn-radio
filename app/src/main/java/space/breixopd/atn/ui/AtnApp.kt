@@ -1,5 +1,7 @@
 package space.breixopd.atn.ui
 
+import android.Manifest
+
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -69,6 +71,8 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -76,6 +80,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import space.breixopd.atn.BuildConfig
 import space.breixopd.atn.data.AtnSettings
+import space.breixopd.atn.data.deviceLocationAvailable
 import space.breixopd.atn.data.TtsEngine
 import space.breixopd.atn.data.VoiceModelState
 import space.breixopd.atn.library.ImportedTrack
@@ -133,6 +138,10 @@ fun AtnApp() {
     val settings by settingsViewModel.settings.collectAsState()
     val settingsMessage by settingsViewModel.message.collectAsState()
     val modelState by settingsViewModel.modelState.collectAsState()
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        settingsViewModel.refreshDeviceArea()
+    }
 
     val packsViewModel: PacksViewModel = viewModel()
     val packsState by packsViewModel.state.collectAsState()
@@ -256,6 +265,7 @@ fun AtnApp() {
                     onShowMinutes = settingsViewModel::setShowMinutes,
                     onLiveNews = settingsViewModel::setLiveNews,
                     onLiveWeather = settingsViewModel::setLiveWeather,
+                    onUseDeviceArea = settingsViewModel::setUseDeviceArea,
                     onLiveSports = settingsViewModel::setLiveSports,
                     onAutoGenerate = settingsViewModel::setAutoGenerate,
                     onDismissMessage = settingsViewModel::clearMessage,
@@ -950,7 +960,12 @@ private fun ControlRoomCard(settings: AtnSettings) {
                 },
             )
             SettingRow(label = "LENGTH", value = "${settings.showMinutes} minutes")
-            SettingRow(label = "LOCATION", value = settings.homeCity)
+            val area = settings.deviceArea?.takeIf {
+                settings.useDeviceArea && it.isFresh(System.currentTimeMillis())
+            }
+            SettingRow(label = "HOME CITY", value = settings.homeCity)
+            if (area?.locality != null) SettingRow(label = "LAST AREA", value = area.locality)
+            SettingRow(label = "DAILY SHOW", value = if (settings.autoGenerate) "Around 6:00 AM" else "Off")
             val live = listOfNotNull(
                 "weather".takeIf { settings.liveWeather },
                 "scores".takeIf { settings.liveSports },
@@ -1227,6 +1242,7 @@ private fun SettingsScreen(
     onShowMinutes: (Int) -> Unit,
     onLiveNews: (Boolean) -> Unit,
     onLiveWeather: (Boolean) -> Unit,
+    onUseDeviceArea: (Boolean) -> Unit,
     onLiveSports: (Boolean) -> Unit,
     onAutoGenerate: (Boolean) -> Unit,
     onDismissMessage: () -> Unit,
@@ -1236,6 +1252,11 @@ private fun SettingsScreen(
     var azureKey by remember(settings.azureKey) { mutableStateOf(settings.azureKey) }
     var region by remember(settings.azureRegion) { mutableStateOf(settings.azureRegion) }
     var city by remember(settings.homeCity) { mutableStateOf(settings.homeCity) }
+    val locationPermissions = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { permissions ->
+        onUseDeviceArea(permissions.values.any { it })
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -1480,8 +1501,19 @@ private fun SettingsScreen(
                     onChange = onExplicit,
                 )
                 SettingSwitchRow(
+                    title = "Use phone location",
+                    description = "Local news and weather. Daily shows use your last area for up to 24 hours, then use Home city.",
+                    checked = settings.useDeviceArea,
+                    onChange = { enabled ->
+                        if (!enabled) onUseDeviceArea(false)
+                        else locationPermissions.launch(
+                            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
+                        )
+                    },
+                )
+                SettingSwitchRow(
                     title = "Live weather",
-                    description = "Open-Meteo forecast for the home city.",
+                    description = "Open-Meteo forecast for your area or Home city.",
                     checked = settings.liveWeather,
                     onChange = onLiveWeather,
                 )
@@ -1499,14 +1531,14 @@ private fun SettingsScreen(
                 )
                 SettingSwitchRow(
                     title = "Daily episode",
-                    description = "Generate at 6:00 AM when the phone has network.",
+                    description = "Around 6:00 AM when online. Skips days when you've already made a show.",
                     checked = settings.autoGenerate,
                     onChange = onAutoGenerate,
                 )
             }
         }
         item {
-            SettingsCard(eyebrow = "ABOUT", title = "ATN Radio 0.1.0") {
+            SettingsCard(eyebrow = "ABOUT", title = "ATN Radio ${BuildConfig.VERSION_NAME}") {
                 Text(
                     "Original satire from The American Truth Network. WKTT audio is never bundled; import your own captures in the Library.",
                     style = MaterialTheme.typography.bodyMedium,

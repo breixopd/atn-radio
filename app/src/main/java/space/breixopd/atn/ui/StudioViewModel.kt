@@ -64,7 +64,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _progress.value = GenerationProgress(active = true, stage = "Waiting for the studio")
         generationJob = viewModelScope.launch {
             try {
-                generator.generate(settings) { progress ->
+                generator.generate(settings, refreshLocation = true) { progress ->
                     if (!_stopping.value) _progress.value = progress
                 }
                 refreshShows()

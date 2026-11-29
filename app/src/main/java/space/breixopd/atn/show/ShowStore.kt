@@ -22,6 +22,7 @@ data class ShowMeta(
     val audioFile: String = "show.wav",
     val scriptFile: String = "script.json",
     val packId: String? = null,
+    val preview: Boolean = false,
 )
 
 data class GeneratedShow(
@@ -51,7 +52,15 @@ class ShowStore internal constructor(private val root: File) {
 
     fun latest(): GeneratedShow? = list().firstOrNull()
 
-    fun save(script: GeneratedScript, renderedAudio: File, engine: String): GeneratedShow {
+    fun hasGeneratedSince(since: Long): Boolean = root.listFiles().orEmpty().any { directory ->
+        val meta = runCatching {
+            json.decodeFromString<ShowMeta>(File(directory, "meta.json").readText())
+        }.getOrNull()
+        meta != null && meta.packId == null && !meta.preview && meta.createdAt >= since &&
+            File(directory, meta.audioFile).isFile && File(directory, meta.scriptFile).isFile
+    }
+
+    fun save(script: GeneratedScript, renderedAudio: File, engine: String, preview: Boolean = false): GeneratedShow {
         val now = System.currentTimeMillis()
         val id = "$now-${UUID.randomUUID().toString().take(8)}"
         val durationMs = ((renderedAudio.length() - 44L).coerceAtLeast(0L) / 2L) * 1000L / 24_000L
@@ -62,6 +71,7 @@ class ShowStore internal constructor(private val root: File) {
             durationMs = durationMs,
             engine = engine,
             segmentCount = script.segments.size,
+            preview = preview,
         )
 
         root.mkdirs()

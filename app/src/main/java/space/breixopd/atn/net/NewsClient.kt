@@ -1,6 +1,7 @@
 package space.breixopd.atn.net
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.w3c.dom.Element
 import space.breixopd.atn.data.NewsItem
@@ -17,21 +18,23 @@ class NewsClient {
 
     suspend fun fetch(city: String, includeLocal: Boolean = true): List<NewsItem> =
         withContext(Dispatchers.IO) {
-            val feeds = buildList {
-                add(TOP_STORIES)
-                if (includeLocal && city.isNotBlank()) {
-                    add(localFeed(city))
-                }
-            }
-
-            val items = feeds.flatMap { url ->
-                runCatching { fetchFeed(url) }.getOrDefault(emptyList())
-            }
-            items
-                .filter { isEligible(it.title) }
-                .distinctBy { it.title.lowercase() }
-                .take(12)
+            val national = runCatching { fetchFeed(TOP_STORIES) }.getOrDefault(emptyList())
+            ensureActive()
+            val local = if (includeLocal && city.isNotBlank()) {
+                runCatching { fetchFeed(localFeed(city)) }.getOrDefault(emptyList())
+            } else emptyList()
+            selectHeadlines(national, local)
         }
+
+    /** A full national feed should never crowd out the local stories. */
+    internal fun selectHeadlines(national: List<NewsItem>, local: List<NewsItem>): List<NewsItem> {
+        val nearby = local.filter { isEligible(it.title) }.distinctBy { it.title.lowercase() }
+        val top = national.filter { isEligible(it.title) }.distinctBy { it.title.lowercase() }
+        val localPicks = nearby.take(4)
+        val localTitles = localPicks.map { it.title.lowercase() }.toSet()
+        return (top.filterNot { it.title.lowercase() in localTitles }.take(12 - localPicks.size) +
+            localPicks + nearby.drop(4)).distinctBy { it.title.lowercase() }.take(12)
+    }
 
     /**
      * Keep death, violence, abuse and disaster headlines out of the brief entirely.
@@ -88,7 +91,10 @@ class NewsClient {
     }
 
     private fun localFeed(city: String): String {
-        val query = URLEncoder.encode("\"$city\" when:7d", "UTF-8")
+        val locality = city.substringBefore(',').trim()
+        val region = city.substringAfter(',', "").trim()
+        val terms = if (region.isBlank()) "\"$locality\"" else "\"$locality\" \"$region\""
+        val query = URLEncoder.encode("$terms when:7d", "UTF-8")
         return "https://news.google.com/rss/search?q=$query&hl=en-US&gl=US&ceid=US:en"
     }
 

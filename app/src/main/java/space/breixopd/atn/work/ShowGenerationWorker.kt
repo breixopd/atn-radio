@@ -36,14 +36,16 @@ class ShowGenerationWorker(
         }
 
         val settings = SettingsRepository(context).snapshot()
+        if (!settings.autoGenerate) return Result.success()
         if (!settings.hasOpenAiKey) {
             notify(context, "ATN needs a key", "Add an OpenAI API key in Settings to generate shows.")
             return Result.failure()
         }
 
         return try {
-            val show = ShowGenerator(context).generate(settings) { }
-            notify(context, "New ATN episode ready", show.meta.title)
+            ShowGenerator(context).generateDaily(settings)?.let { show ->
+                notify(context, "New ATN episode ready", show.meta.title)
+            }
             Result.success()
         } catch (cancelled: CancellationException) {
             throw cancelled
