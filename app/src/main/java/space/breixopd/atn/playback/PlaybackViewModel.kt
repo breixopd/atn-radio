@@ -26,6 +26,7 @@ data class PlaybackUiState(
     val connected: Boolean = false,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
+    val playWhenReady: Boolean = false,
     val durationMs: Long = 0L,
     val positionMs: Long = 0L,
     val title: String = "The Truth with Buck Cannon",
@@ -63,6 +64,10 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             _state.update { it.copy(isPlaying = isPlaying) }
             updateProgressLoop(isPlaying)
+        }
+
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            _state.update { it.copy(playWhenReady = playWhenReady) }
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -190,7 +195,7 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
             playDemo()
             return
         }
-        if (player.isPlaying) {
+        if (player.isPlaying || (player.playbackState == Player.STATE_BUFFERING && player.playWhenReady)) {
             player.pause()
         } else {
             _state.update { it.copy(hasError = false) }
@@ -225,6 +230,7 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
                 positionMs = player.currentPosition.coerceAtLeast(0L),
                 durationMs = player.duration.coerceAtLeast(0L),
                 isPlaying = player.isPlaying,
+                playWhenReady = player.playWhenReady,
                 isBuffering = player.playbackState == Player.STATE_BUFFERING,
                 loaded = player.currentMediaItem != null,
             )
