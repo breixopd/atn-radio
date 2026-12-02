@@ -63,7 +63,7 @@ jobs:
         env:
           ATN_MAVEN_CENTRAL_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
         run: |
-          tasks=(:app:testDebugUnitTest :app:lintDebug :app:assembleDebug)
+          tasks=(:app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest)
           if [[ -n "${ATN_SHERPA_AAR:-}" ]]; then tasks+=(:app:assembleVoiceLab); fi
           ./gradlew --no-daemon --max-workers=2 "${tasks[@]}"
       - name: Check Studio and render offline audio
@@ -78,7 +78,22 @@ jobs:
           emulator-options: '-no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim -accel ${{ steps.acceleration.outputs.mode }}'
           disable-animations: true
           script: |
-            ./gradlew --no-daemon --max-workers=2 :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=space.breixopd.atn.ui.ConfirmRemovalTest,space.breixopd.atn.ui.AtnNavigationTest
+            set -e -o pipefail
+            mkdir -p emulator-results
+            adb install -r app/build/outputs/apk/debug/app-debug.apk
+            adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            adb shell am instrument -w -r -e class space.breixopd.atn.ui.ConfirmRemovalTest,space.breixopd.atn.ui.AtnNavigationTest space.breixopd.atn.test/androidx.test.runner.AndroidJUnitRunner | tr -d '\r' | tee emulator-results/instrumentation.txt
+            grep -Eq '^OK \([2-9][0-9]* tests?\)
+            bash tools/android_emulator_smoke.sh
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: android-emulator-smoke
+          path: emulator-results/
+          retention-days: 7
+          if-no-files-found: ignore
+ emulator-results/instrumentation.txt
+            ! grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|shortMsg=' emulator-results/instrumentation.txt
             bash tools/android_emulator_smoke.sh
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
