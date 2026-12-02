@@ -28,6 +28,10 @@ def find(test, description, tries=6):
         if node is not None:
             return node
         time.sleep(0.5)
+    try:
+        print("Visible UI labels:", [(n.get("package"), n.get("text"), n.get("content-desc")) for n in dump() if n.get("text") or n.get("content-desc")][:30], flush=True)
+    except (subprocess.SubprocessError, ET.ParseError):
+        print("Visible UI unavailable", flush=True)
     raise AssertionError(description)
 
 def tap(node):
@@ -96,6 +100,9 @@ with tempfile.TemporaryDirectory() as temp:
     adb("push", filename, REMOTE)
 try:
     adb("shell", "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE", "-d", "file://" + REMOTE)
+    # Match the existing smoke preflight; a fresh emulator can show a permission dialog.
+    adb("install", "-r", "-g", "app/build/outputs/apk/debug/app-debug.apk")
+    adb("shell", "am", "force-stop", PKG)
     adb("shell", "am", "start", "-W", "-n", PKG + "/.MainActivity")
     seek_import()
     state(3)
