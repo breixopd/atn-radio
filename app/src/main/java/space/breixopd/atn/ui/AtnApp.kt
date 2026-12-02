@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -756,8 +757,15 @@ private fun PackRow(
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
                 if (installed > 0) {
-                    TextButton(onClick = onRemove, enabled = !downloading) {
-                        Text("Remove", color = AtnMuted)
+                    ConfirmRemoval(
+                        itemId = pack.id,
+                        title = pack.title,
+                        explanation = "This removes the shows installed by this pack from this device.",
+                        onRemove = onRemove,
+                    ) { ask ->
+                        TextButton(onClick = ask, enabled = !downloading) {
+                            Text("Remove", color = AtnMuted)
+                        }
                     }
                 }
                 Button(
@@ -814,6 +822,38 @@ private fun PackNotice(
 }
 
 @Composable
+internal fun ConfirmRemoval(
+    itemId: String,
+    title: String,
+    explanation: String,
+    onRemove: () -> Unit,
+    trigger: @Composable (() -> Unit) -> Unit,
+) {
+    // If the row changes or leaves the composition, discard the pending action.
+    var confirming by remember(itemId) { mutableStateOf(false) }
+    trigger { confirming = true }
+    if (confirming) {
+        AlertDialog(
+            onDismissRequest = { confirming = false },
+            title = { Text("Remove “$title”?") },
+            text = { Text(explanation) },
+            confirmButton = {
+                TextButton(onClick = {
+                    // Ignore a second tap before Compose removes the dialog.
+                    if (confirming) {
+                        confirming = false
+                        onRemove()
+                    }
+                }) { Text("Remove from device") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirming = false }) { Text("Keep it") }
+            },
+        )
+    }
+}
+
+@Composable
 private fun ImportedTrackRow(
     track: ImportedTrack,
     onPlay: () -> Unit,
@@ -865,12 +905,15 @@ private fun ImportedTrackRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            IconButton(onClick = onDelete) {
-                Icon(
-                    imageVector = Icons.Filled.Delete,
-                    contentDescription = "Delete ${track.title}",
-                    tint = AtnMuted,
-                )
+            ConfirmRemoval(
+                itemId = track.id,
+                title = track.title,
+                explanation = "Only the imported copy in ATN will be removed. Your original audio file stays where it is.",
+                onRemove = onDelete,
+            ) { ask ->
+                IconButton(onClick = ask) {
+                    Icon(Icons.Filled.Delete, contentDescription = "Remove ${track.title}", tint = AtnMuted)
+                }
             }
         }
     }
@@ -1214,12 +1257,15 @@ private fun ShowRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            IconButton(onClick = onDelete) {
-                Icon(
-                    imageVector = Icons.Filled.Delete,
-                    contentDescription = "Delete ${show.meta.title}",
-                    tint = AtnMuted,
-                )
+            ConfirmRemoval(
+                itemId = show.meta.id,
+                title = show.meta.title,
+                explanation = "This removes the saved audio and script from this device.",
+                onRemove = onDelete,
+            ) { ask ->
+                IconButton(onClick = ask) {
+                    Icon(Icons.Filled.Delete, contentDescription = "Remove ${show.meta.title}", tint = AtnMuted)
+                }
             }
         }
     }
