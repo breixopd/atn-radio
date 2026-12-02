@@ -2,7 +2,7 @@ name: Android emulator smoke
 
 on:
   push:
-    branches: ['ci/atn-live-buffering-7520d67']
+    branches: ['ci/atn-imported-audio-8c6c247']
   workflow_dispatch:
     inputs:
       voice_lab:
@@ -85,6 +85,7 @@ jobs:
             cat emulator-results/instrumentation.txt
             tr -d '\r' < emulator-results/instrumentation.txt | grep -Eq '^OK \(([2-9]|[1-9][0-9]+) tests?\)$'
             ! grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|shortMsg=' emulator-results/instrumentation.txt
+            python3 tools/android_imported_audio_smoke.py
             bash tools/android_emulator_smoke.sh
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
