@@ -3,6 +3,10 @@ package space.breixopd.atn.ui
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
@@ -18,51 +22,74 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
 class AtnNavigationTest {
     @get:Rule val compose = createComposeRule()
+    private val labels = listOf("LIVE", "LIBRARY", "STUDIO", "SETTINGS")
+
+    @Composable
+    private fun NarrowLargeText(content: @Composable () -> Unit) {
+        val physicalDensity = LocalDensity.current.density
+        CompositionLocalProvider(LocalDensity provides Density(physicalDensity, 2f)) {
+            MaterialTheme { Box(Modifier.width(320.dp)) { content() } }
+        }
+    }
+
+    private fun layout(label: String): TextLayoutResult {
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.onNodeWithText(label, useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        return layouts.single()
+    }
+
+    // Compose's paragraph canvas can be wider than the glyphs drawn in the measured text node.
+    private fun completeLineFits(result: TextLayoutResult, label: String): Boolean {
+        if (result.lineCount != 1 || result.isLineEllipsized(0) ||
+            result.getLineEnd(0, visibleEnd = true) != label.length || result.layoutInput.text.text != label) return false
+        return result.getLineLeft(0) >= -0.5f && result.getLineRight(0) <= result.size.width + 0.5f &&
+            result.getLineTop(0) >= -0.5f && result.getLineBottom(0) <= result.size.height + 0.5f &&
+            label.indices.all { offset ->
+                val glyph = result.getBoundingBox(offset)
+                glyph.left >= -0.5f && glyph.right <= result.size.width + 0.5f
+            }
+    }
+
+    private fun details(label: String, result: TextLayoutResult) =
+        "$label size=${result.size} lines=${result.lineCount} lineRight=${result.getLineRight(0)} " +
+            "lineBottom=${result.getLineBottom(0)} scale=${result.layoutInput.density.fontScale}"
 
     @Test fun fullLargeLabelsFitAndRemainSelectable() {
         val selected = mutableStateOf("live")
-        compose.setContent {
-            val physicalDensity = LocalDensity.current.density
-            CompositionLocalProvider(LocalDensity provides Density(physicalDensity, 2f)) {
-                MaterialTheme {
-                    Box(Modifier.width(320.dp)) {
-                        AtnNavigation(selected.value) { selected.value = it }
-                    }
-                }
-            }
-        }
-        val labels = listOf("LIVE", "LIBRARY", "STUDIO", "SETTINGS")
+        compose.setContent { NarrowLargeText { AtnNavigation(selected.value) { selected.value = it } } }
         compose.waitForIdle()
-        val observations = labels.associateWith { label ->
-            val layouts = mutableListOf<TextLayoutResult>()
-            compose.onNodeWithText(label, useUnmergedTree = true)
-                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
-            val result = layouts.single()
-            val input = result.layoutInput
-            val diagnostic = "$label: constraints=${input.constraints} size=${result.size} " +
-                "paragraph=${result.multiParagraph.width}x${result.multiParagraph.height} " +
-                "lineCount=${result.lineCount} lineRight=${result.getLineRight(0)} " +
-                "lineBottom=${result.getLineBottom(0)} widthOverflow=${result.didOverflowWidth} " +
-                "heightOverflow=${result.didOverflowHeight} scale=${input.density.fontScale} " +
-                "density=${input.density.density} fontSize=${input.style.fontSize} lineHeight=${input.style.lineHeight}"
-            result to diagnostic
-        }
-        val details = observations.values.joinToString(" | ") { it.second }
         for (label in labels) {
-            val result = observations.getValue(label).first
-            assertEquals(details, 1, result.lineCount)
-            assertFalse(details, result.hasVisualOverflow)
+            val result = layout(label)
+            assertTrue(details(label, result), completeLineFits(result, label))
             val tab = compose.onNodeWithText(label)
             assertTrue("$label tap target is too short", tab.getUnclippedBoundsInRoot().height >= 48.dp)
             tab.performClick().assertIsSelected()
         }
+    }
+
+    @Test fun originalOneRowFailsTheSameVisibleTextOracle() {
+        // Same one-row Material3 components and label defaults as canonical pre-adaptive navigation.
+        compose.setContent {
+            NarrowLargeText {
+                NavigationBar {
+                    labels.forEach { label ->
+                        NavigationBarItem(selected = label == "LIVE", onClick = {}, icon = {
+                            Box(Modifier.width(24.dp))
+                        }, label = { Text(label, style = MaterialTheme.typography.labelMedium) })
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        val measured = labels.associateWith(::layout)
+        assertTrue(measured.entries.joinToString { details(it.key, it.value) },
+            measured.any { (label, result) -> !completeLineFits(result, label) })
     }
 }
