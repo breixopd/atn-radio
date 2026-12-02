@@ -193,13 +193,7 @@ fun AtnApp() {
                 LiveScreen(
                     state = playbackState,
                     latestShow = generatedShows.firstOrNull(),
-                    onPlayPause = {
-                        if (playbackState.loaded) {
-                            playbackViewModel.togglePlayPause()
-                        } else {
-                            playbackViewModel.playDemo()
-                        }
-                    },
+                    onPlayPause = playbackViewModel::togglePlayPause,
                     onPlayLatest = { show ->
                         playbackViewModel.playFile(
                             file = show.audioFile,
@@ -448,6 +442,14 @@ private fun OnAirCard(
                         color = AtnGreen,
                     )
                 }
+            }
+            if (state.hasError) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Couldn’t play this audio. Tap Play to try again.",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = AtnCream,
+                )
             }
             if (state.loaded) {
                 Spacer(Modifier.height(14.dp))

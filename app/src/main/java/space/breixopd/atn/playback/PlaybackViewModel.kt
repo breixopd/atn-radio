@@ -8,6 +8,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -30,6 +31,7 @@ data class PlaybackUiState(
     val title: String = "The Truth with Buck Cannon",
     val subtitle: String = "Episode 001 · The War on Christmas Lights",
     val loaded: Boolean = false,
+    val hasError: Boolean = false,
 )
 
 class PlaybackViewModel(application: Application) : AndroidViewModel(application) {
@@ -63,11 +65,15 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
             updateProgressLoop(isPlaying)
         }
 
+        override fun onPlayerError(error: PlaybackException) {
+            _state.update { it.copy(hasError = true) }
+        }
+
         override fun onPlaybackStateChanged(playbackState: Int) {
             _state.update {
                 it.copy(
                     isBuffering = playbackState == Player.STATE_BUFFERING,
-                    loaded = playbackState != Player.STATE_IDLE,
+                    loaded = controller?.currentMediaItem != null,
                 )
             }
             updateProgress()
@@ -138,6 +144,12 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
             return
         }
 
+        if (player.currentMediaItem?.mediaId == request.mediaId) {
+            _state.update { it.copy(hasError = false) }
+            playSelectedTrack(player)
+            return
+        }
+
         _state.update {
             it.copy(
                 title = request.title,
@@ -145,12 +157,8 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
                 positionMs = 0L,
                 durationMs = 0L,
                 loaded = true,
+                hasError = false,
             )
-        }
-
-        if (player.currentMediaItem?.mediaId == request.mediaId) {
-            player.play()
-            return
         }
 
         val item = MediaItem.Builder()
@@ -182,7 +190,12 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
             playDemo()
             return
         }
-        if (player.isPlaying) player.pause() else player.play()
+        if (player.isPlaying) {
+            player.pause()
+        } else {
+            _state.update { it.copy(hasError = false) }
+            playSelectedTrack(player)
+        }
     }
 
     fun seekTo(positionMs: Long) {
