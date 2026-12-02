@@ -69,16 +69,20 @@ def state(expected, title=TRACK):
         time.sleep(0.6)
     raise AssertionError(f"Expected ATN imported-track MediaSession state={expected}")
 
+def scroll_library_to(test, description):
+    width, height = display_dimensions()
+    for _ in range(7):
+        node = next((node for node in dump() if test(node)), None)
+        if node is not None:
+            return node
+        adb("shell", "input", "swipe", str(width // 2), str(height * 7 // 10),
+            str(width // 2), str(height * 3 // 10), "400")
+        time.sleep(0.35)
+    return find(test, description, tries=1)
+
 def seek_import():
     tap(find(lambda n: n.get("text") == "LIBRARY", "ATN Library not reachable"))
-    for _ in range(4):
-        try:
-            tap(find(lambda n: n.get("text") == "Import", "Local Import action not in viewport", tries=1))
-            break
-        except AssertionError:
-            adb("shell", "input", "swipe", "300", "1100", "300", "350", "400")
-    else:
-        raise AssertionError("ATN Local Import action not visible")
+    tap(scroll_library_to(lambda n: n.get("text") == "Import", "ATN Local Import action not visible"))
     try:
         node = find(lambda n: TRACK in n.get("text",""), "Fixture not in recent files", tries=2)
     except AssertionError:
@@ -86,7 +90,7 @@ def seek_import():
         tap(find(lambda n: n.get("text") == "Downloads", "Downloads root missing"))
         node = find(lambda n: TRACK in n.get("text",""), "Fixture missing from Downloads")
     tap(node)
-    tap(find(lambda n: n.get("content-desc","").startswith("Play "+TRACK),
+    tap(scroll_library_to(lambda n: n.get("content-desc","").startswith("Play "+TRACK),
         "Imported fixture did not appear in Library"))
 
 original = {n: setting(n) for n in ("accelerometer_rotation", "user_rotation")}
