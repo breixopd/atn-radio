@@ -56,17 +56,21 @@ class ShowGenerator(private val context: Context) {
         onProgress: (GenerationProgress) -> Unit,
     ): GeneratedShow = generationLock.withLock {
         validateVoice(settings)
-        val script = writeScript(settings, refreshLocation, onProgress)
+        val script = writeScript(settings, refreshLocation, onProgress = onProgress)
         renderShow(script, createVoice(settings), onProgress = onProgress)
     }
 
-    suspend fun generateDaily(settings: AtnSettings): GeneratedShow? = generationLock.withLock {
+    suspend fun generateDaily(
+        settings: AtnSettings,
+        beforeScriptRequest: () -> Unit = {},
+    ): GeneratedShow? = generationLock.withLock {
         val today = LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
         if (withContext(Dispatchers.IO) { showStore.hasGeneratedSince(today) }) {
             return@withLock null
         }
         validateVoice(settings)
-        renderShow(writeScript(settings) { }, createVoice(settings)) { }
+        val script = writeScript(settings, scheduled = true, beforeScriptRequest = beforeScriptRequest) { }
+        renderShow(script, createVoice(settings)) { }
     }
 
     internal suspend fun renderPreview(settings: AtnSettings, script: GeneratedScript): GeneratedShow =
@@ -163,6 +167,8 @@ class ShowGenerator(private val context: Context) {
     internal suspend fun writeScript(
         settings: AtnSettings,
         refreshLocation: Boolean = false,
+        scheduled: Boolean = false,
+        beforeScriptRequest: () -> Unit = {},
         onProgress: (GenerationProgress) -> Unit,
     ): GeneratedScript {
         if (!settings.hasOpenAiKey) {
@@ -209,8 +215,11 @@ class ShowGenerator(private val context: Context) {
             ),
         )
 
-        val script = OpenAiScriptClient(settings.openAiKey, settings.openAiModel)
-            .writeScript(brief, settings.showMinutes, settings.explicitLanguage)
+        val client = OpenAiScriptClient(settings.openAiKey, settings.openAiModel, scheduled = scheduled)
+        // Mark the conservative boundary immediately before entering the script client.
+        // After this we can't tell whether a failed request reached the provider.
+        beforeScriptRequest()
+        val script = client.writeScript(brief, settings.showMinutes, settings.explicitLanguage)
 
         val words = script.segments.sumOf { Regex("\\S+").findAll(it.text).count() }
         val estimatedMinutes = String.format(Locale.US, "%.1f", words / 143.0)

@@ -1,6 +1,8 @@
 name: Android emulator smoke
 
 on:
+  push:
+    branches: ['ci/atn-navigation-api35-bc87afd8']
   workflow_dispatch:
     inputs:
       voice_lab:
@@ -18,7 +20,7 @@ concurrency:
 jobs:
   smoke:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -75,7 +77,9 @@ jobs:
           emulator-boot-timeout: 600
           emulator-options: '-no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim -accel ${{ steps.acceleration.outputs.mode }}'
           disable-animations: true
-          script: bash tools/android_emulator_smoke.sh
+          script: |
+            ./gradlew --no-daemon --max-workers=2 :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=space.breixopd.atn.ui.ConfirmRemovalTest,space.breixopd.atn.ui.AtnNavigationTest
+            bash tools/android_emulator_smoke.sh
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:

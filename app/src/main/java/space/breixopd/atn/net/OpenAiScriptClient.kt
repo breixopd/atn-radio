@@ -17,11 +17,22 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
+import okhttp3.Call
+import okhttp3.RequestBody
+import okio.BufferedSink
 import okhttp3.RequestBody.Companion.toRequestBody
 import space.breixopd.atn.data.GeneratedScript
 import space.breixopd.atn.data.ScriptSegment
 import space.breixopd.atn.data.ShowBrief
 import java.io.IOException
+
+private val scheduledScriptHttp by lazy {
+    atnHttp.newBuilder()
+        .retryOnConnectionFailure(false)
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .build()
+}
 
 class OpenAiException(val code: Int, message: String) : IOException(message)
 
@@ -29,10 +40,14 @@ class OpenAiException(val code: Int, message: String) : IOException(message)
  * Writes one complete episode with the OpenAI Responses API and a strict JSON schema.
  * The schema is part of the request, so the model cannot return prose or Markdown.
  */
-class OpenAiScriptClient(
+class OpenAiScriptClient internal constructor(
     private val apiKey: String,
     private val model: String,
+    private val scheduled: Boolean,
+    private val transport: Call.Factory = if (scheduled) scheduledScriptHttp else atnHttp,
 ) {
+    constructor(apiKey: String, model: String) : this(apiKey, model, scheduled = false)
+
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -185,11 +200,11 @@ class OpenAiScriptClient(
             } catch (error: OpenAiException) {
                 lastError = error
                 val retryable = error.code == 429 || error.code in 500..599
-                if (!retryable || attempt == 1) throw error
+                if (scheduled || !retryable || attempt == 1) throw error
                 delay(2_500)
             } catch (error: IOException) {
                 lastError = error
-                if (attempt == 1) throw error
+                if (scheduled || attempt == 1) throw error
                 delay(1_500)
             }
         }
@@ -333,14 +348,22 @@ class OpenAiScriptClient(
 
     private suspend fun call(payload: JsonObject): String {
         currentCoroutineContext().ensureActive()
+        val payloadBody = payload.toString().toRequestBody(JSON_MEDIA)
+        // A scheduled generation must not replay a possibly billed POST, including HTTP follow-ups.
+        val requestBody = if (scheduled) object : RequestBody() {
+            override fun contentType() = payloadBody.contentType()
+            override fun contentLength() = payloadBody.contentLength()
+            override fun isOneShot() = true
+            override fun writeTo(sink: BufferedSink) = payloadBody.writeTo(sink)
+        } else payloadBody
         val request = Request.Builder()
             .url(ENDPOINT)
             .header("Authorization", "Bearer $apiKey")
             .header("Content-Type", "application/json")
-            .post(payload.toString().toRequestBody(JSON_MEDIA))
+            .post(requestBody)
             .build()
 
-        atnHttp.newCall(request).execute().use { response ->
+        transport.newCall(request).execute().use { response ->
             val body = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
                 throw OpenAiException(response.code, extractError(body))

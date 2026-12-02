@@ -25,14 +25,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Radio
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -43,9 +41,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -63,7 +58,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -105,19 +99,6 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
-private data class AtnTab(
-    val route: String,
-    val label: String,
-    val icon: ImageVector,
-)
-
-private val tabs = listOf(
-    AtnTab("live", "Live", Icons.Filled.Radio),
-    AtnTab("library", "Library", Icons.Filled.LibraryMusic),
-    AtnTab("studio", "Studio", Icons.Filled.Mic),
-    AtnTab("settings", "Settings", Icons.Filled.Settings),
-)
-
 @Composable
 fun AtnApp() {
     val navController = rememberNavController()
@@ -153,32 +134,13 @@ fun AtnApp() {
     Scaffold(
         containerColor = AtnBlack,
         bottomBar = {
-            NavigationBar(
-                containerColor = AtnBlack,
-                tonalElevation = 0.dp,
-            ) {
-                tabs.forEach { tab ->
-                    NavigationBarItem(
-                        selected = currentRoute == tab.route,
-                        onClick = {
-                            navController.navigate(tab.route) {
-                                popUpTo(navController.graph.findStartDestination().id) {
-                                    saveState = true
-                                }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
-                        icon = { Icon(tab.icon, contentDescription = tab.label) },
-                        label = { Text(tab.label.uppercase(), style = MaterialTheme.typography.labelMedium) },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = AtnCream,
-                            selectedTextColor = AtnCream,
-                            indicatorColor = AtnRed,
-                            unselectedIconColor = AtnMuted,
-                            unselectedTextColor = AtnMuted,
-                        ),
-                    )
+            AtnNavigation(currentRoute) { route ->
+                navController.navigate(route) {
+                    popUpTo(navController.graph.findStartDestination().id) {
+                        saveState = true
+                    }
+                    launchSingleTop = true
+                    restoreState = true
                 }
             }
         },
@@ -192,13 +154,7 @@ fun AtnApp() {
                 LiveScreen(
                     state = playbackState,
                     latestShow = generatedShows.firstOrNull(),
-                    onPlayPause = {
-                        if (playbackState.loaded) {
-                            playbackViewModel.togglePlayPause()
-                        } else {
-                            playbackViewModel.playDemo()
-                        }
-                    },
+                    onPlayPause = playbackViewModel::togglePlayPause,
                     onPlayLatest = { show ->
                         playbackViewModel.playFile(
                             file = show.audioFile,
@@ -447,6 +403,14 @@ private fun OnAirCard(
                         color = AtnGreen,
                     )
                 }
+            }
+            if (state.hasError) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Couldn’t play this audio. Tap Play to try again.",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = AtnCream,
+                )
             }
             if (state.loaded) {
                 Spacer(Modifier.height(14.dp))
@@ -756,8 +720,15 @@ private fun PackRow(
             Spacer(Modifier.height(6.dp))
             Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
                 if (installed > 0) {
-                    TextButton(onClick = onRemove, enabled = !downloading) {
-                        Text("Remove", color = AtnMuted)
+                    ConfirmRemoval(
+                        itemId = pack.id,
+                        title = pack.title,
+                        explanation = "This removes the shows installed by this pack from this device.",
+                        onRemove = onRemove,
+                    ) { ask ->
+                        TextButton(onClick = ask, enabled = !downloading) {
+                            Text("Remove", color = AtnMuted)
+                        }
                     }
                 }
                 Button(
@@ -814,6 +785,38 @@ private fun PackNotice(
 }
 
 @Composable
+internal fun ConfirmRemoval(
+    itemId: String,
+    title: String,
+    explanation: String,
+    onRemove: () -> Unit,
+    trigger: @Composable (() -> Unit) -> Unit,
+) {
+    // If the row changes or leaves the composition, discard the pending action.
+    var confirming by remember(itemId) { mutableStateOf(false) }
+    trigger { confirming = true }
+    if (confirming) {
+        AlertDialog(
+            onDismissRequest = { confirming = false },
+            title = { Text("Remove “$title”?") },
+            text = { Text(explanation) },
+            confirmButton = {
+                TextButton(onClick = {
+                    // Ignore a second tap before Compose removes the dialog.
+                    if (confirming) {
+                        confirming = false
+                        onRemove()
+                    }
+                }) { Text("Remove from device") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirming = false }) { Text("Keep it") }
+            },
+        )
+    }
+}
+
+@Composable
 private fun ImportedTrackRow(
     track: ImportedTrack,
     onPlay: () -> Unit,
@@ -865,12 +868,15 @@ private fun ImportedTrackRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            IconButton(onClick = onDelete) {
-                Icon(
-                    imageVector = Icons.Filled.Delete,
-                    contentDescription = "Delete ${track.title}",
-                    tint = AtnMuted,
-                )
+            ConfirmRemoval(
+                itemId = track.id,
+                title = track.title,
+                explanation = "Only the imported copy in ATN will be removed. Your original audio file stays where it is.",
+                onRemove = onDelete,
+            ) { ask ->
+                IconButton(onClick = ask) {
+                    Icon(Icons.Filled.Delete, contentDescription = "Remove ${track.title}", tint = AtnMuted)
+                }
             }
         }
     }
@@ -1214,12 +1220,15 @@ private fun ShowRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            IconButton(onClick = onDelete) {
-                Icon(
-                    imageVector = Icons.Filled.Delete,
-                    contentDescription = "Delete ${show.meta.title}",
-                    tint = AtnMuted,
-                )
+            ConfirmRemoval(
+                itemId = show.meta.id,
+                title = show.meta.title,
+                explanation = "This removes the saved audio and script from this device.",
+                onRemove = onDelete,
+            ) { ask ->
+                IconButton(onClick = ask) {
+                    Icon(Icons.Filled.Delete, contentDescription = "Remove ${show.meta.title}", tint = AtnMuted)
+                }
             }
         }
     }

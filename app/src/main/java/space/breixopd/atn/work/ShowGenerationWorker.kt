@@ -15,7 +15,6 @@ import kotlinx.coroutines.CancellationException
 import space.breixopd.atn.MainActivity
 import space.breixopd.atn.R
 import space.breixopd.atn.data.SettingsRepository
-import space.breixopd.atn.net.OpenAiException
 import space.breixopd.atn.show.GenerationSetupException
 import space.breixopd.atn.show.ShowGenerator
 
@@ -32,7 +31,7 @@ class ShowGenerationWorker(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: IllegalStateException) {
-            return retryWithinDailyLimit()
+            return retryBeforeScriptRequest(DailyScriptRetryGuard(runAttemptCount))
         }
 
         val settings = SettingsRepository(context).snapshot()
@@ -42,8 +41,11 @@ class ShowGenerationWorker(
             return Result.failure()
         }
 
+        val retryGuard = DailyScriptRetryGuard(runAttemptCount)
         return try {
-            ShowGenerator(context).generateDaily(settings)?.let { show ->
+            ShowGenerator(context).generateDaily(settings) {
+                retryGuard.markScriptRequestStarted()
+            }?.let { show ->
                 notify(context, "New ATN episode ready", show.meta.title)
             }
             Result.success()
@@ -52,27 +54,29 @@ class ShowGenerationWorker(
         } catch (error: GenerationSetupException) {
             notify(context, "ATN needs setup", error.message.orEmpty())
             Result.failure()
-        } catch (error: OpenAiException) {
-            notify(
-                context,
-                "ATN generation failed",
-                error.message ?: "The show could not be generated.",
-            )
-            if (error.code in 400..499 && error.code != 429) Result.failure() else retryWithinDailyLimit()
         } catch (error: Exception) {
+            if (!retryGuard.scriptRequestMayHaveStarted) {
+                notify(
+                    context,
+                    "ATN couldn’t start generation",
+                    error.message ?: "The episode could not be started.",
+                )
+                return retryBeforeScriptRequest(retryGuard)
+            }
+            // A script request may already have reached the provider, even if the
+            // reply was lost or rendering failed. Don't restart the whole episode.
             notify(
                 context,
                 "ATN generation failed",
-                error.message ?: "The show could not be generated.",
+                "ATN didn’t restart the episode automatically to avoid another charge. Check Studio to try again.",
             )
-            retryWithinDailyLimit()
+            Result.failure()
         }
     }
 
-    // A failed render may already have paid for a script. Leave the next daily run
-    // available without repeatedly regenerating the same slot until the error clears.
-    private fun retryWithinDailyLimit(): Result =
-        if (runAttemptCount == 0) Result.retry() else Result.failure()
+    // One retry is safe only before ATN can have requested a script.
+    private fun retryBeforeScriptRequest(guard: DailyScriptRetryGuard): Result =
+        if (guard.canRetry) Result.retry() else Result.failure()
 
     private fun foregroundInfo(text: String): ForegroundInfo {
         val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
