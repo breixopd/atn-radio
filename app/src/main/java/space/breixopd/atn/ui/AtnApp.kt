@@ -25,12 +25,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Radio
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -44,9 +41,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -64,7 +58,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -106,19 +99,6 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
-private data class AtnTab(
-    val route: String,
-    val label: String,
-    val icon: ImageVector,
-)
-
-private val tabs = listOf(
-    AtnTab("live", "Live", Icons.Filled.Radio),
-    AtnTab("library", "Library", Icons.Filled.LibraryMusic),
-    AtnTab("studio", "Studio", Icons.Filled.Mic),
-    AtnTab("settings", "Settings", Icons.Filled.Settings),
-)
-
 @Composable
 fun AtnApp() {
     val navController = rememberNavController()
@@ -154,32 +134,13 @@ fun AtnApp() {
     Scaffold(
         containerColor = AtnBlack,
         bottomBar = {
-            NavigationBar(
-                containerColor = AtnBlack,
-                tonalElevation = 0.dp,
-            ) {
-                tabs.forEach { tab ->
-                    NavigationBarItem(
-                        selected = currentRoute == tab.route,
-                        onClick = {
-                            navController.navigate(tab.route) {
-                                popUpTo(navController.graph.findStartDestination().id) {
-                                    saveState = true
-                                }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
-                        icon = { Icon(tab.icon, contentDescription = tab.label) },
-                        label = { Text(tab.label.uppercase(), style = MaterialTheme.typography.labelMedium) },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = AtnCream,
-                            selectedTextColor = AtnCream,
-                            indicatorColor = AtnRed,
-                            unselectedIconColor = AtnMuted,
-                            unselectedTextColor = AtnMuted,
-                        ),
-                    )
+            AtnNavigation(currentRoute) { route ->
+                navController.navigate(route) {
+                    popUpTo(navController.graph.findStartDestination().id) {
+                        saveState = true
+                    }
+                    launchSingleTop = true
+                    restoreState = true
                 }
             }
         },
