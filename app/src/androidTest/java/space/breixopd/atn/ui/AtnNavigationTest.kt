@@ -40,12 +40,26 @@ class AtnNavigationTest {
             }
         }
         val labels = listOf("LIVE", "LIBRARY", "STUDIO", "SETTINGS")
-        for (label in labels) {
+        compose.waitForIdle()
+        val observations = labels.associateWith { label ->
             val layouts = mutableListOf<TextLayoutResult>()
             compose.onNodeWithText(label, useUnmergedTree = true)
                 .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
-            assertEquals(1, layouts.single().lineCount)
-            assertFalse("$label overflows", layouts.single().hasVisualOverflow)
+            val result = layouts.single()
+            val input = result.layoutInput
+            val diagnostic = "$label: constraints=${input.constraints} size=${result.size} " +
+                "paragraph=${result.multiParagraph.width}x${result.multiParagraph.height} " +
+                "lineCount=${result.lineCount} lineRight=${result.getLineRight(0)} " +
+                "lineBottom=${result.getLineBottom(0)} widthOverflow=${result.didOverflowWidth} " +
+                "heightOverflow=${result.didOverflowHeight} scale=${input.density.fontScale} " +
+                "density=${input.density.density} fontSize=${input.style.fontSize} lineHeight=${input.style.lineHeight}"
+            result to diagnostic
+        }
+        val details = observations.values.joinToString(" | ") { it.second }
+        for (label in labels) {
+            val result = observations.getValue(label).first
+            assertEquals(details, 1, result.lineCount)
+            assertFalse(details, result.hasVisualOverflow)
             val tab = compose.onNodeWithText(label)
             assertTrue("$label tap target is too short", tab.getUnclippedBoundsInRoot().height >= 48.dp)
             tab.performClick().assertIsSelected()
