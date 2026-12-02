@@ -58,6 +58,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -308,10 +312,11 @@ private fun StationMasthead() {
 }
 
 @Composable
-private fun OnAirCard(
+internal fun OnAirCard(
     state: PlaybackUiState,
     onPlayPause: () -> Unit,
 ) {
+    val canPause = state.isPlaying || (state.isBuffering && state.playWhenReady)
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
@@ -361,12 +366,12 @@ private fun OnAirCard(
                         .size(62.dp)
                         .clip(RoundedCornerShape(31.dp))
                         .background(AtnRed)
-                        .clickable(onClick = onPlayPause),
+                        .clickable(role = Role.Button, onClick = onPlayPause),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = if (state.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                        contentDescription = if (state.isPlaying) "Pause" else "Play",
+                        imageVector = if (canPause) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                        contentDescription = if (canPause) "Pause" else "Play",
                         tint = AtnCream,
                         modifier = Modifier.size(36.dp),
                     )
@@ -408,6 +413,7 @@ private fun OnAirCard(
                 Spacer(Modifier.height(8.dp))
                 Text(
                     text = "Couldn’t play this audio. Tap Play to try again.",
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     style = MaterialTheme.typography.labelMedium,
                     color = AtnCream,
                 )
@@ -431,7 +437,8 @@ private fun OnAirCard(
                 if (state.isBuffering) {
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "BUFFERING…",
+                        text = if (state.playWhenReady) "Buffering audio…" else "Paused while buffering",
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                         style = MaterialTheme.typography.labelMedium,
                         color = AtnMuted,
                     )
