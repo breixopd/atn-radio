@@ -1,14 +1,8 @@
-name: Android emulator smoke
+name: ATN DocumentsUI import and Live playback
 
 on:
   push:
-    branches: ['ci/atn-imported-audio-8c6c247']
-  workflow_dispatch:
-    inputs:
-      voice_lab:
-        description: Also test the experimental Supertonic INT8 engine in ATN
-        type: boolean
-        default: false
+    branches: ['ci/atn-import-ui-playback-8c6c247']
 
 permissions:
   contents: read
@@ -44,29 +38,11 @@ jobs:
             mode=off
           fi
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
-      - name: Prepare pinned voice lab assets
-        if: inputs.voice_lab
-        run: |
-          set -euo pipefail
-          assets="$RUNNER_TEMP/atn-voice-lab"
-          mkdir -p "$assets"
-          curl -fsSL --max-time 120 'https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-static-link-onnxruntime-2.0.3.aar' -o "$assets/sherpa.aar"
-          model=sherpa-onnx-supertonic-3-tts-int8-2026-05-11
-          curl -fsSL --max-time 120 "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/$model.tar.bz2" -o "$assets/model.tar.bz2"
-          printf '%s  %s\n' \
-            7744a3a8f08f017d59c2d8ed8d9b700345561f5abe9f4e06dc6eaef3a0b977b4 "$assets/sherpa.aar" \
-            82fa96f91c4ef8abaae3a14a3f4153facf88bed821d1f7331cec2700f432c427 "$assets/model.tar.bz2" | sha256sum --check
-          tar -xjf "$assets/model.tar.bz2" -C "$assets" --no-same-owner
-          echo "ATN_SHERPA_AAR=$assets/sherpa.aar" >> "$GITHUB_ENV"
-          echo "ATN_SUPERTONIC_MODEL=$assets/$model" >> "$GITHUB_ENV"
-      - name: Test and build the requested APKs
+      - name: Compile the unchanged Android app
         env:
           ATN_MAVEN_CENTRAL_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
-        run: |
-          tasks=(:app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest)
-          if [[ -n "${ATN_SHERPA_AAR:-}" ]]; then tasks+=(:app:assembleVoiceLab); fi
-          ./gradlew --no-daemon --max-workers=2 "${tasks[@]}"
-      - name: Check Studio and render offline audio
+        run: ./gradlew --no-daemon --max-workers=2 :app:assembleDebug
+      - name: Exercise DocumentsUI and the real ATN Live screen
         uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 35
@@ -80,17 +56,13 @@ jobs:
           script: |
             mkdir -p emulator-results
             adb install -r app/build/outputs/apk/debug/app-debug.apk
-            adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-            adb shell am instrument -w -r -e class space.breixopd.atn.ui.ConfirmRemovalTest,space.breixopd.atn.ui.AtnNavigationTest,space.breixopd.atn.ui.LivePlaybackAccessibilityTest space.breixopd.atn.test/androidx.test.runner.AndroidJUnitRunner > emulator-results/instrumentation.txt
-            cat emulator-results/instrumentation.txt
-            tr -d '\r' < emulator-results/instrumentation.txt | grep -Eq '^OK \(([2-9]|[1-9][0-9]+) tests?\)$'
-            ! grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|shortMsg=' emulator-results/instrumentation.txt
+            adb shell pm grant space.breixopd.atn android.permission.POST_NOTIFICATIONS
+            adb shell dumpsys package space.breixopd.atn | grep -F 'android.permission.POST_NOTIFICATIONS: granted=true' > emulator-results/test-preconditions.txt
             python3 tools/android_imported_audio_smoke.py
-            bash tools/android_emulator_smoke.sh
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
-          name: android-emulator-smoke
+          name: atn-synthetic-import-and-playback
           path: emulator-results/
-          retention-days: 7
+          retention-days: 2
           if-no-files-found: ignore

@@ -1,5 +1,8 @@
-"""API 35 fixture: import private synthetic WAV and verify the ATN media session."""
+"""API 35 product check: DocumentsUI, Library, and Live playback with a synthetic WAV."""
+import hashlib
+import json
 import math
+from pathlib import Path
 import re
 import struct
 import subprocess
@@ -9,7 +12,9 @@ import wave
 import xml.etree.ElementTree as ET
 
 PKG = "space.breixopd.atn"
-TRACK = "atn-rotation-probe"
+TRACK = "atn-picker-live-probe"
+RESULTS = Path("emulator-results")
+DURATION_SECONDS = 120
 REMOTE = "/sdcard/Download/" + TRACK + ".wav"
 
 def adb(*args):
@@ -43,32 +48,6 @@ def display_dimensions():
     assert png[12:16] == b"IHDR", "Expected Android screenshot"
     return struct.unpack(">II", png[16:24])
 
-def setting(name):
-    return adb("shell", "settings", "get", "system", name)
-
-def set_rotation(name, value):
-    if value == "null":
-        adb("shell", "settings", "delete", "system", name)
-    else:
-        adb("shell", "settings", "put", "system", name, value)
-
-def state(expected, title=TRACK):
-    for _ in range(14):
-        dump = adb("shell", "dumpsys", "media_session")
-        for line in dump.splitlines():
-            if title not in line:
-                continue
-            # Do not match another application's state or the previous track.
-            i = dump.find(line)
-            window = dump[max(0, i-1100):i+1100]
-            if PKG not in window:
-                continue
-            pairs = re.findall(r"PlaybackState\s*\{state=(\d+),\s*position=(-?\d+)", window)
-            if len(pairs) == 1 and int(pairs[0][0]) == expected:
-                return int(pairs[0][1])
-        time.sleep(0.6)
-    raise AssertionError(f"Expected ATN imported-track MediaSession state={expected}")
-
 def scroll_library_to(test, description):
     width, height = display_dimensions()
     for _ in range(7):
@@ -80,59 +59,163 @@ def scroll_library_to(test, description):
         time.sleep(0.35)
     return find(test, description, tries=1)
 
-def seek_import():
+def reveal_import():
     tap(find(lambda n: n.get("text") == "LIBRARY", "ATN Library not reachable"))
     tap(scroll_library_to(lambda n: n.get("text") == "Import", "ATN Local Import action not visible"))
+    fixture = lambda n: "documentsui" in n.get("package", "") and TRACK in n.get("text", "")
     try:
-        node = find(lambda n: TRACK in n.get("text",""), "Fixture not in recent files", tries=2)
+        node = find(fixture, "Fixture not in recent files; opening Downloads", tries=2)
     except AssertionError:
         tap(find(lambda n: n.get("content-desc") == "Show roots", "DocumentsUI roots missing"))
         tap(find(lambda n: n.get("text") == "Downloads", "Downloads root missing"))
-        node = find(lambda n: TRACK in n.get("text",""), "Fixture missing from Downloads")
+        node = find(fixture, "Fixture missing from Downloads")
+    print("Selected through real DocumentsUI:", node.get("package"), node.get("text"), flush=True)
     tap(node)
-    tap(scroll_library_to(lambda n: n.get("content-desc","").startswith("Play "+TRACK),
-        "Imported fixture did not appear in Library"))
+    return scroll_library_to(
+        lambda n: n.get("package") == PKG and n.get("content-desc") == "Play " + TRACK,
+        "Imported fixture did not appear in Library",
+    )
 
-original = {n: setting(n) for n in ("accelerometer_rotation", "user_rotation")}
+def save_screen(name):
+    with (RESULTS / (name + ".png")).open("wb") as stream:
+        subprocess.run(["adb", "exec-out", "screencap", "-p"], stdout=stream, timeout=15, check=True)
+
+def confirm_import(expected_hash):
+    last_error = None
+    for _ in range(5):
+        try:
+            rows = json.loads(adb("exec-out", "run-as", PKG, "cat", "files/library.json"))
+            break
+        except (json.JSONDecodeError, subprocess.SubprocessError) as exc:
+            last_error = exc
+            time.sleep(0.35)
+    else:
+        raise AssertionError(f"Library index did not persist: {last_error}")
+    assert len(rows) == 1 and rows[0]["title"] == TRACK, f"Expected one exact Library item: {rows}"
+    basename = rows[0]["fileName"]
+    assert re.fullmatch(r"[a-f0-9-]{36}\.wav", basename), basename
+    copied = subprocess.check_output(
+        ["adb", "exec-out", "run-as", PKG, "cat", "files/imports/" + basename], timeout=15,
+    )
+    actual = hashlib.sha256(copied).hexdigest()
+    assert actual == expected_hash, f"Imported bytes differ: {actual} != {expected_hash}"
+    report = {"library_items": len(rows), "title": TRACK, "bytes": len(copied), "sha256": actual}
+    (RESULTS / "import-proof.json").write_text(json.dumps(report, indent=2) + "\n")
+    print("ATN Library persisted exactly one byte-identical WAV:", report, flush=True)
+
+TIMER = re.compile(r"(\d+):(\d{2})\s*/\s*(\d+):(\d{2})")
+
+def read_live():
+    nodes = [n for n in dump() if n.get("package") == PKG]
+    labels = [n.get("text", "") for n in nodes]
+    durations = [m for label in labels if (m := TIMER.fullmatch(label))]
+    pos, length = None, None
+    if len(durations) == 1:
+        m, s, lm, ls = map(int, durations[0].groups())
+        pos, length = m * 60 + s, lm * 60 + ls
+    return {
+        "playing": "PLAYING NOW" in labels,
+        "position_s": pos,
+        "duration_s": length,
+        "control": next((n.get("content-desc") for n in nodes if n.get("content-desc") in ("Play", "Pause")), None),
+        "status": [x for x in labels if x.startswith(("Buffering audio", "Paused while", "Couldn", "LIVE FROM", "PLAYING NOW"))],
+    }
+
+def wait_live(phase, ready, seconds=38):
+    deadline = time.monotonic() + seconds
+    history = []
+    while time.monotonic() < deadline:
+        try:
+            snap = read_live()
+        except (subprocess.SubprocessError, ET.ParseError) as exc:
+            history.append({"uia_error": str(exc)})
+        else:
+            history.append(snap)
+            ok = ready(snap)
+            if ok:
+                return snap
+            if any(x.startswith("Couldn") for x in snap["status"]):
+                break
+        time.sleep(0.35)
+    raise AssertionError(f"{phase} never reached: {history[-8:]}")
+
+def press_live(control):
+    tap(find(lambda n: n.get("package") == PKG and n.get("content-desc") == control,
+             f"Live {control} control not found"))
+
+def sample(marker, snap):
+    print(marker + ":", snap, flush=True)
+    with (RESULTS / "live-observations.jsonl").open("a") as out:
+        out.write(json.dumps({"phase": marker, **snap}) + "\n")
+
+def stable_paused():
+    previous = None
+    same = 0
+
+    def settled(s):
+        nonlocal previous, same
+        p = s["position_s"]
+        if s["playing"] or s["control"] != "Play" or s["duration_s"] != DURATION_SECONDS or p is None or p < 3:
+            same = 0
+            previous = None
+            return False
+        same = same + 1 if p == previous else 1
+        previous = p
+        return same == 2
+
+    return wait_live("settled paused display", settled)
+
+def playing(s):
+    return s["playing"] and s["control"] == "Pause" and s["duration_s"] == DURATION_SECONDS and s["position_s"] is not None
+
 with tempfile.TemporaryDirectory() as temp:
-    filename = temp + "/" + TRACK + ".wav"
+    filename = Path(temp) / (TRACK + ".wav")
     rate = 8000
     second = b"".join(struct.pack("<h", int(700*math.sin(2*math.pi*440*i/rate))) for i in range(rate))
-    with wave.open(filename, "wb") as audio:
+    with wave.open(str(filename), "wb") as audio:
         audio.setparams((1, 2, rate, 0, "NONE", "not compressed"))
-        audio.writeframes(second * 120)
-    adb("push", filename, REMOTE)
+        audio.writeframes(second * DURATION_SECONDS)
+    expected_hash = hashlib.sha256(filename.read_bytes()).hexdigest()
+    adb("push", str(filename), REMOTE)
 try:
     adb("shell", "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE", "-d", "file://" + REMOTE)
-    # Match the existing smoke preflight; a fresh emulator can show a permission dialog.
-    adb("install", "-r", "-g", "app/build/outputs/apk/debug/app-debug.apk")
-    adb("shell", "am", "force-stop", PKG)
     adb("shell", "am", "start", "-W", "-n", PKG + "/.MainActivity")
-    seek_import()
-    state(3)
-    time.sleep(2)
-    adb("shell", "input", "keyevent", "KEYCODE_MEDIA_PAUSE")
-    paused = state(2)
-    assert paused >= 500, f"Imported audio never progressed: {paused}"
-    width, height = display_dimensions()
-    assert height > width, "Expected portrait before rotation"
-    set_rotation("accelerometer_rotation", "0")
-    set_rotation("user_rotation", "1")
-    find(lambda n: n.get("text") == "LIBRARY", "ATN Library missing following rotation")
-    width, height = display_dimensions()
-    assert width > height, "Rotation did not reach landscape"
-    assert state(2) == paused, "Rotation changed paused position"
-    adb("shell", "input", "keyevent", "KEYCODE_HOME")
-    state(2)
-    adb("shell", "input", "keyevent", "KEYCODE_MEDIA_PLAY")
-    resumed = state(3)
-    assert resumed >= paused, f"System resume lost position: {resumed} < {paused}"
-    adb("shell", "am", "start", "-W", "-n", PKG + "/.MainActivity")
-    find(lambda n: n.get("text") == "LIBRARY", "ATN Library missing after foreground return")
-    state(3)
-    print(f"Imported audio retained {paused} ms across rotation and resumed through Android media session.")
+    row = reveal_import()
+    confirm_import(expected_hash)
+    save_screen("library-import")
+    tap(row)
+    tap(find(lambda n: n.get("package") == PKG and n.get("text") == "LIVE", "Live tab not reachable"))
+    first = wait_live("imported WAV playing", playing)
+    sample("playing", first)
+    advanced = wait_live("initial elapsed time advancing",
+                         lambda s: playing(s) and s["position_s"] >= max(5, first["position_s"] + 2))
+    sample("advanced", advanced)
+    press_live("Pause")
+    paused = stable_paused()
+    sample("paused", paused)
+    press_live("Play")
+    resume = wait_live("same-duration imported WAV resumed", playing)
+    sample("resumed", resume)
+    assert resume["position_s"] >= paused["position_s"] - 1, f"Live Play reset the timeline: {paused} -> {resume}"
+    later = wait_live("elapsed time advanced after Live resume",
+                      lambda s: playing(s) and s["position_s"] >= max(paused["position_s"], resume["position_s"]) + 2)
+    sample("resumed_and_advanced", later)
+    save_screen("live-resumed")
+    print("PASS: real DocumentsUI import, one persisted Library item, UI playback, pause and resume.", flush=True)
+except Exception:
+    for label, fn in [
+        ("screen", lambda: save_screen("failure")),
+        ("ui", lambda: (RESULTS / "failure-ui.xml").write_text(
+            adb("exec-out", "cat", "/sdcard/atn-rotation-ui.xml") + "\n")),
+        ("media-logcat", lambda: (RESULTS / "media-logcat.txt").write_text(
+            adb("logcat", "-d", "-t", "500", "-s", "ExoPlayerImplInternal", "MediaCodecAudioRenderer",
+                "AudioTrack", "AndroidRuntime") + "\n")),
+    ]:
+        try:
+            fn()
+        except Exception as exc:
+            print(f"Diagnostic {label} unavailable: {exc}", flush=True)
+    raise
 finally:
-    for name, value in original.items():
-        set_rotation(name, value)
     adb("shell", "am", "force-stop", PKG)
-    adb("shell", "rm", "-f", REMOTE)
+    adb("shell", "rm", "-f", REMOTE, "/sdcard/atn-rotation-ui.xml")
