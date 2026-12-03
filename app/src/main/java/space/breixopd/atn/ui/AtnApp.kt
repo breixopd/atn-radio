@@ -112,6 +112,7 @@ fun AtnApp() {
     val playbackState by playbackViewModel.state.collectAsState()
     val libraryViewModel: LibraryViewModel = viewModel()
     val importedTracks by libraryViewModel.tracks.collectAsState()
+    val libraryError by libraryViewModel.error.collectAsState()
 
     val studioViewModel: StudioViewModel = viewModel()
     val studioSettings by studioViewModel.settings.collectAsState()
@@ -171,6 +172,8 @@ fun AtnApp() {
             composable("library") {
                 LibraryScreen(
                     importedTracks = importedTracks,
+                    localError = libraryError,
+                    onDismissLocalError = libraryViewModel::dismissError,
                     packs = packsState,
                     onImport = libraryViewModel::importUris,
                     onDelete = libraryViewModel::delete,
@@ -558,6 +561,8 @@ private fun SectionLabel(text: String) {
 @Composable
 private fun LibraryScreen(
     importedTracks: List<ImportedTrack>,
+    localError: String?,
+    onDismissLocalError: () -> Unit,
     packs: PacksUiState,
     onImport: (List<Uri>) -> Unit,
     onDelete: (ImportedTrack) -> Unit,
@@ -653,6 +658,9 @@ private fun LibraryScreen(
                 action = "Import",
                 onAction = { importLauncher.launch(arrayOf("audio/*")) },
             )
+        }
+        localError?.let { message ->
+            item { PackNotice(message = message, isError = true, onDismiss = onDismissLocalError) }
         }
         if (importedTracks.isNotEmpty()) {
             item {
