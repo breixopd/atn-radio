@@ -1,8 +1,8 @@
-name: ATN DocumentsUI import and Live playback
+name: ATN synthetic overlapping Library imports
 
 on:
   push:
-    branches: ['ci/atn-import-ui-playback-8c6c247']
+    branches: ['ci/atn-library-index-a0f91f01']
 
 permissions:
   contents: read
@@ -19,6 +19,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -38,11 +39,24 @@ jobs:
             mode=off
           fi
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
-      - name: Compile the unchanged Android app
+      - name: Compile unchanged candidate before adding debug diagnostic hooks
         env:
           ATN_MAVEN_CENTRAL_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
-        run: ./gradlew --no-daemon --max-workers=2 :app:assembleDebug
-      - name: Exercise DocumentsUI and the real ATN Live screen
+        run: |
+          python3 tools/atn_library_index_qualification.py exact
+          ./gradlew --no-daemon --max-workers=2 :app:testDebugUnitTest --tests 'space.breixopd.atn.library.LibraryIndexTest' :app:assembleDebug
+      - name: Prepare isolated diagnostic builds only
+        env:
+          ATN_MAVEN_CENTRAL_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
+        run: |
+          set -euo pipefail
+          for kind in candidate baseline; do
+            python3 tools/atn_library_index_qualification.py "$kind"
+            ./gradlew --no-daemon --max-workers=2 :app:assembleDebug :app:assembleDebugAndroidTest
+            cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/atn-$kind.apk"
+            cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$RUNNER_TEMP/atn-$kind-androidTest.apk"
+          done
+      - name: Run baseline negative control and candidate positive control
         uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 35
@@ -53,16 +67,11 @@ jobs:
           emulator-boot-timeout: 600
           emulator-options: '-no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim -accel ${{ steps.acceleration.outputs.mode }}'
           disable-animations: true
-          script: |
-            mkdir -p emulator-results
-            adb install -r app/build/outputs/apk/debug/app-debug.apk
-            adb shell pm grant space.breixopd.atn android.permission.POST_NOTIFICATIONS
-            adb shell dumpsys package space.breixopd.atn | grep -F 'android.permission.POST_NOTIFICATIONS: granted=true' > emulator-results/test-preconditions.txt
-            python3 tools/android_imported_audio_smoke.py
+          script: python3 tools/atn_library_index_qualification.py exercise
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
-          name: atn-synthetic-import-and-playback
+          name: atn-synthetic-library-race-proof
           path: emulator-results/
           retention-days: 2
           if-no-files-found: ignore
