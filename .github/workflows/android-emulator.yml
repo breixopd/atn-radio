@@ -2,7 +2,7 @@ name: ATN local playback qualification
 
 on:
   push:
-    branches: ['ci/atn-owned-playback-fixture-378b865e']
+    branches: ['ci/atn-owned-playback-stable-7cca639c']
 
 permissions:
   contents: read

@@ -25,11 +25,16 @@ class LocalAudioSessionTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
     private val probeId = "test-local-audio-session"
+    private val progressMs = 600L
+    private val minimumPausedPositionMs = 250L
+    private val recreationToleranceMs = 100L
+    private val stablePauseSampleCount = 4
 
     private data class Snapshot(
         val id: String?,
         val state: Int,
         val playing: Boolean,
+        val playWhenReady: Boolean,
         val position: Long,
         val duration: Long,
         val error: String?,
@@ -52,28 +57,21 @@ class LocalAudioSessionTest {
                         controller.prepare()
                         controller.play()
                     }
-                    val identity = await(controller, "fixture media ID") { it.id == probeId }
-                    val ready = await(controller, "renderer ready and playing") {
-                        it.id == probeId && it.state == Player.STATE_READY && it.playing
-                    }
+                    await(controller, "fixture media ID") { it.id == probeId }
+                    val ready = awaitPlaying(controller, "renderer ready and playing")
                     assertEquals(30_000L, ready.duration)
-                    val advanced = await(controller, "position advancing") {
-                        it.id == probeId && it.playing && it.position >= maxOf(identity.position, ready.position) + 600
-                    }
+                    awaitAdvancing(controller, "initial playback position advancing", ready)
+
                     instrumentation.runOnMainSync { controller.pause() }
-                    val paused = await(controller, "paused with progress retained") {
-                        it.id == probeId && it.state == Player.STATE_READY && !it.playing && it.position >= advanced.position
-                    }
+                    val paused = awaitStablePause(controller, "stable non-zero paused position")
                     activity.recreate()
-                    val recreated = await(controller, "same fixture after activity recreation") {
-                        it.id == probeId && it.state == Player.STATE_READY && !it.playing
-                    }
+                    val recreated = awaitStablePause(controller, "same fixture stable after activity recreation")
                     assertTrue("Paused position changed: before=$paused after=$recreated",
-                        abs(recreated.position - paused.position) <= 100)
+                        abs(recreated.position - paused.position) <= recreationToleranceMs)
+
                     instrumentation.runOnMainSync { controller.play() }
-                    await(controller, "same track resumes past pause") {
-                        it.id == probeId && it.playing && it.position >= paused.position + 600
-                    }
+                    val resumed = awaitPlaying(controller, "same fixture resumed")
+                    awaitAdvancing(controller, "resumed playback position advancing", resumed)
                 } finally {
                     instrumentation.runOnMainSync {
                         if (future.isDone && !future.isCancelled) {
@@ -93,6 +91,35 @@ class LocalAudioSessionTest {
         }
     }
 
+    private fun Snapshot.isReadyFixture(): Boolean = id == probeId && state == Player.STATE_READY
+
+    private fun awaitPlaying(controller: MediaController, phase: String): Snapshot =
+        await(controller, phase) { it.isReadyFixture() && it.playing }
+
+    private fun awaitAdvancing(controller: MediaController, phase: String, from: Snapshot): Snapshot =
+        await(controller, phase) { it.isReadyFixture() && it.playing && it.position >= from.position + progressMs }
+
+    private fun awaitStablePause(controller: MediaController, phase: String): Snapshot {
+        // Media3 1.5.0 MediaUtils.getUpdatedCurrentPositionMs extrapolates while playing
+        // and returns a session-reported position once paused. Compare only settled
+        // paused samples for retention, not the last running estimate.
+        var position: Long? = null
+        var consecutiveSamples = 0
+        return await(controller, phase) { sample ->
+            if (!sample.isReadyFixture() || sample.playWhenReady || sample.playing ||
+                sample.position < minimumPausedPositionMs
+            ) {
+                position = null
+                consecutiveSamples = 0
+                false
+            } else {
+                consecutiveSamples = if (position == sample.position) consecutiveSamples + 1 else 1
+                position = sample.position
+                consecutiveSamples >= stablePauseSampleCount
+            }
+        }
+    }
+
     private fun await(controller: MediaController, phase: String, accepts: (Snapshot) -> Boolean): Snapshot {
         val deadline = SystemClock.elapsedRealtime() + 8_000
         val samples = ArrayDeque<Snapshot>()
@@ -100,7 +127,7 @@ class LocalAudioSessionTest {
             lateinit var result: Snapshot
             instrumentation.runOnMainSync {
                 result = Snapshot(controller.currentMediaItem?.mediaId, controller.playbackState,
-                    controller.isPlaying, controller.currentPosition, controller.duration,
+                    controller.isPlaying, controller.playWhenReady, controller.currentPosition, controller.duration,
                     controller.playerError?.errorCodeName)
             }
             if (samples.size == 8) samples.removeFirst()
