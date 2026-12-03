@@ -17,12 +17,17 @@ class PlaySelectedTrackTest {
         assertEquals(listOf("play"), playbackCalls(Player.STATE_BUFFERING))
     }
 
+    @Test
+    fun endedItemSeeksBeforePlayingAgain() {
+        assertEquals(listOf("seekToDefaultPosition", "play"), playbackCalls(Player.STATE_ENDED))
+    }
+
     private fun playbackCalls(state: Int): List<String> {
         val calls = mutableListOf<String>()
         val player = Proxy.newProxyInstance(Player::class.java.classLoader, arrayOf(Player::class.java)) { _, method, _ ->
             when (method.name) {
                 "getPlaybackState" -> state
-                "prepare", "play" -> {
+                "prepare", "seekToDefaultPosition", "play" -> {
                     calls += method.name
                     null
                 }

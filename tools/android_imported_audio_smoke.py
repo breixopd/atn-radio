@@ -5,6 +5,7 @@ import math
 from pathlib import Path
 import re
 import struct
+import sys
 import subprocess
 import tempfile
 import time
@@ -12,9 +13,13 @@ import wave
 import xml.etree.ElementTree as ET
 
 PKG = "space.breixopd.atn"
-TRACK = "atn-picker-live-probe"
-RESULTS = Path("emulator-results")
-DURATION_SECONDS = 120
+TRACK = "atn-finished-replay-probe"
+MODE = sys.argv[1]
+if MODE not in ("baseline", "candidate"):
+    raise ValueError("Use baseline or candidate")
+RESULTS = Path("emulator-results") / MODE
+RESULTS.mkdir(parents=True, exist_ok=True)
+DURATION_SECONDS = 15
 REMOTE = "/sdcard/Download/" + TRACK + ".wav"
 
 def adb(*args):
@@ -148,25 +153,40 @@ def sample(marker, snap):
     with (RESULTS / "live-observations.jsonl").open("a") as out:
         out.write(json.dumps({"phase": marker, **snap}) + "\n")
 
-def stable_paused():
-    previous = None
-    same = 0
-
-    def settled(s):
-        nonlocal previous, same
-        p = s["position_s"]
-        if s["playing"] or s["control"] != "Play" or s["duration_s"] != DURATION_SECONDS or p is None or p < 3:
-            same = 0
-            previous = None
-            return False
-        same = same + 1 if p == previous else 1
-        previous = p
-        return same == 2
-
-    return wait_live("settled paused display", settled)
-
 def playing(s):
     return s["playing"] and s["control"] == "Pause" and s["duration_s"] == DURATION_SECONDS and s["position_s"] is not None
+
+
+def ended(s):
+    return (not s["playing"] and s["control"] == "Play" and
+            s["duration_s"] == DURATION_SECONDS and s["position_s"] == DURATION_SECONDS)
+
+def wait_finished(phase):
+    snap = wait_live(phase, ended, seconds=32)
+    sample(phase, snap)
+    return snap
+
+def require_blocked_after_play():
+    settled = 0
+
+    def remains_finished(s):
+        nonlocal settled
+        if s["playing"] or (s["position_s"] is not None and s["position_s"] < DURATION_SECONDS):
+            raise AssertionError(f"Baseline replayed instead of reproducing the bug: {s}")
+        settled = settled + 1 if ended(s) else 0
+        return settled == 3
+
+    snap = wait_live("baseline: after tapping replay, still finished", remains_finished, seconds=22)
+    sample("baseline_blocked_replay", snap)
+    save_screen("live-replay-stuck")
+
+def require_replay(label):
+    snap = wait_live(label + ": playing near start",
+                     lambda s: playing(s) and s["position_s"] <= 8, seconds=22)
+    sample(label, snap)
+    advanced = wait_live(label + ": elapsed time advanced from restart",
+                         lambda s: playing(s) and s["position_s"] >= snap["position_s"] + 2, seconds=22)
+    sample(label + "_advanced", advanced)
 
 with tempfile.TemporaryDirectory() as temp:
     filename = Path(temp) / (TRACK + ".wav")
@@ -182,26 +202,28 @@ try:
     adb("shell", "am", "start", "-W", "-n", PKG + "/.MainActivity")
     row = reveal_import()
     confirm_import(expected_hash)
-    save_screen("library-import")
     tap(row)
     tap(find(lambda n: n.get("package") == PKG and n.get("text") == "LIVE", "Live tab not reachable"))
-    first = wait_live("imported WAV playing", playing)
-    sample("playing", first)
-    advanced = wait_live("initial elapsed time advancing",
-                         lambda s: playing(s) and s["position_s"] >= max(5, first["position_s"] + 2))
-    sample("advanced", advanced)
-    press_live("Pause")
-    paused = stable_paused()
-    sample("paused", paused)
+    sample("initial_playing", wait_live("initial imported WAV playback", playing))
+    wait_finished("initial_track_finished")
+
     press_live("Play")
-    resume = wait_live("same-duration imported WAV resumed", playing)
-    sample("resumed", resume)
-    assert resume["position_s"] >= paused["position_s"] - 1, f"Live Play reset the timeline: {paused} -> {resume}"
-    later = wait_live("elapsed time advanced after Live resume",
-                      lambda s: playing(s) and s["position_s"] >= max(paused["position_s"], resume["position_s"]) + 2)
-    sample("resumed_and_advanced", later)
-    save_screen("live-resumed")
-    print("PASS: real DocumentsUI import, one persisted Library item, UI playback, pause and resume.", flush=True)
+    if MODE == "baseline":
+        require_blocked_after_play()
+        print("REPRODUCED: Live Play left the selected track stopped at its finished position.", flush=True)
+    else:
+        require_replay("live_replay")
+        save_screen("live-replayed")
+        wait_finished("live_replay_finished")
+        tap(find(lambda n: n.get("package") == PKG and n.get("text") == "LIBRARY", "Library tab not reachable"))
+        row = scroll_library_to(
+            lambda n: n.get("package") == PKG and n.get("content-desc") == "Play " + TRACK,
+            "Same Library item no longer visible",
+        )
+        tap(row)
+        tap(find(lambda n: n.get("package") == PKG and n.get("text") == "LIVE", "Live tab not reachable"))
+        require_replay("library_replay")
+        print("VERIFIED: both Live Play and Library Play restarted the finished track.", flush=True)
 except Exception:
     for label, fn in [
         ("screen", lambda: save_screen("failure")),
