@@ -38,6 +38,7 @@ data class PlaybackUiState(
     val loaded: Boolean = false,
     val hasError: Boolean = false,
     val mediaId: String? = null,
+    val failedMediaId: String? = null,
 )
 
 internal val PlaybackUiState.showsDemoCard: Boolean
@@ -99,7 +100,8 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            _state.update { it.copy(hasError = true) }
+            val failedMediaId = controller?.takeIf { it.isConnected }?.currentMediaItem?.mediaId
+            _state.update { it.copy(hasError = true, failedMediaId = failedMediaId) }
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -175,7 +177,7 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
         }
 
         if (player.currentMediaItem?.mediaId == request.mediaId) {
-            _state.update { it.copy(hasError = false) }
+            _state.update { it.copy(hasError = false, failedMediaId = null) }
             playSelectedTrack(player)
             return
         }
@@ -185,6 +187,7 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
                 positionMs = 0L,
                 durationMs = 0L,
                 hasError = false,
+                failedMediaId = null,
             )
         }
 
@@ -222,6 +225,19 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
         } else {
             _state.update { it.copy(hasError = false) }
             playSelectedTrack(player)
+        }
+    }
+
+    fun retryPlayback(failedMediaId: String) {
+        val failure = _state.value
+        if (!failure.hasError || failure.failedMediaId != failedMediaId) return
+
+        val player = controller?.takeIf { it.isConnected }
+        val requested = retrySelectedTrack(player, failedMediaId) {
+            _state.update { it.copy(hasError = false, failedMediaId = null) }
+        }
+        if (!requested) {
+            _state.update { it.copy(hasError = true, failedMediaId = null) }
         }
     }
 

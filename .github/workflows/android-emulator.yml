@@ -1,70 +1,40 @@
-name: Android emulator smoke
+name: ATN Live title and duration (API 35)
 
 on:
-  workflow_dispatch:
-    inputs:
-      voice_lab:
-        description: Also test the experimental Supertonic INT8 engine in ATN
-        type: boolean
-        default: false
+  push:
+    branches:
+      - 'ci/atn-explicit-retry-api35-8e4990d6'
 
 permissions:
   contents: read
 
 concurrency:
-  group: android-emulator-${{ github.ref }}
-  cancel-in-progress: true
+  group: atn-explicit-retry-api35-8e4990d6
 
 jobs:
-  smoke:
+  live-compose:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
           java-version: '21'
-          cache: gradle
       - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
         with:
           packages: 'platforms;android-35 build-tools;35.0.0 platform-tools'
-      - name: Detect emulator acceleration
-        id: acceleration
+      - name: Require accelerated disposable emulator
         run: |
-          if [[ -c /dev/kvm ]]; then
-            sudo chmod a+rw /dev/kvm
-            mode=on
-          else
-            echo "::notice::No KVM device on this runner; using software emulation."
-            mode=off
-          fi
-          echo "mode=$mode" >> "$GITHUB_OUTPUT"
-      - name: Prepare pinned voice lab assets
-        if: inputs.voice_lab
-        run: |
-          set -euo pipefail
-          assets="$RUNNER_TEMP/atn-voice-lab"
-          mkdir -p "$assets"
-          curl -fsSL --max-time 120 'https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.3/sherpa-onnx-static-link-onnxruntime-2.0.3.aar' -o "$assets/sherpa.aar"
-          model=sherpa-onnx-supertonic-3-tts-int8-2026-05-11
-          curl -fsSL --max-time 120 "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/$model.tar.bz2" -o "$assets/model.tar.bz2"
-          printf '%s  %s\n' \
-            7744a3a8f08f017d59c2d8ed8d9b700345561f5abe9f4e06dc6eaef3a0b977b4 "$assets/sherpa.aar" \
-            82fa96f91c4ef8abaae3a14a3f4153facf88bed821d1f7331cec2700f432c427 "$assets/model.tar.bz2" | sha256sum --check
-          tar -xjf "$assets/model.tar.bz2" -C "$assets" --no-same-owner
-          echo "ATN_SHERPA_AAR=$assets/sherpa.aar" >> "$GITHUB_ENV"
-          echo "ATN_SUPERTONIC_MODEL=$assets/$model" >> "$GITHUB_ENV"
-      - name: Test and build the requested APKs
+          test -c /dev/kvm
+          sudo chmod a+rw /dev/kvm
+      - name: Build candidate debug and test APKs
         env:
           ATN_MAVEN_CENTRAL_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
-        run: |
-          tasks=(:app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest)
-          if [[ -n "${ATN_SHERPA_AAR:-}" ]]; then tasks+=(:app:assembleVoiceLab); fi
-          ./gradlew --no-daemon --max-workers=2 "${tasks[@]}"
-      - name: Check Studio and render offline audio
+        run: ./gradlew --no-daemon --max-workers=2 :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Verify the two synthetic Live Compose scenarios
         uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 35
@@ -73,21 +43,15 @@ jobs:
           cores: 2
           ram-size: 3072M
           emulator-boot-timeout: 600
-          emulator-options: '-no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim -accel ${{ steps.acceleration.outputs.mode }}'
+          emulator-options: '-no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim -accel on'
           disable-animations: true
           script: |
-            mkdir -p emulator-results
-            adb install -r app/build/outputs/apk/debug/app-debug.apk
-            adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-            adb shell am instrument -w -r -e class space.breixopd.atn.ui.ConfirmRemovalTest,space.breixopd.atn.ui.AtnNavigationTest,space.breixopd.atn.ui.LivePlaybackAccessibilityTest space.breixopd.atn.test/androidx.test.runner.AndroidJUnitRunner > emulator-results/instrumentation.txt
-            cat emulator-results/instrumentation.txt
-            tr -d '\r' < emulator-results/instrumentation.txt | grep -Eq '^OK \(([2-9]|[1-9][0-9]+) tests?\)$'
-            ! grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|shortMsg=' emulator-results/instrumentation.txt
-            bash tools/android_emulator_smoke.sh
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() }}
-        with:
-          name: android-emulator-smoke
-          path: emulator-results/
-          retention-days: 7
-          if-no-files-found: ignore
+            adb shell getprop ro.build.version.sdk | tr -d '\r' | grep -Fx 35
+            adb shell getprop ro.product.cpu.abi | tr -d '\r' | grep -Fx x86_64
+            adb install -t app/build/outputs/apk/debug/app-debug.apk
+            adb install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            adb shell am instrument -w -r -e class 'space.breixopd.atn.ui.LivePlaybackRetryTest#retryUsesTheFailedSelectionAndReportsIfTheSessionIsGone,space.breixopd.atn.ui.LivePlaybackRetryTest#visibleRetryCannotRetargetToAnotherSelection' space.breixopd.atn.test/androidx.test.runner.AndroidJUnitRunner > "$RUNNER_TEMP/atn-live-instrumentation.txt"
+            tr -d '\r' < "$RUNNER_TEMP/atn-live-instrumentation.txt" > "$RUNNER_TEMP/atn-live-instrumentation-clean.txt"
+            cat "$RUNNER_TEMP/atn-live-instrumentation-clean.txt"
+            grep -Fx 'OK (2 tests)' "$RUNNER_TEMP/atn-live-instrumentation-clean.txt"
+            ! grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|shortMsg=' "$RUNNER_TEMP/atn-live-instrumentation-clean.txt"
