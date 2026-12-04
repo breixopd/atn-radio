@@ -88,6 +88,7 @@ import space.breixopd.atn.packs.PacksUiState
 import space.breixopd.atn.packs.PacksViewModel
 import space.breixopd.atn.playback.PlaybackUiState
 import space.breixopd.atn.playback.PlaybackViewModel
+import space.breixopd.atn.playback.showsDemoCard
 import space.breixopd.atn.show.GenerationProgress
 import space.breixopd.atn.show.GeneratedShow
 import space.breixopd.atn.ui.theme.AtnAmber
@@ -320,6 +321,8 @@ internal fun OnAirCard(
     onPlayPause: () -> Unit,
 ) {
     val canPause = state.isPlaying || (state.isBuffering && state.playWhenReady)
+    val showDemo = state.showsDemoCard
+    val timeline = if (state.loaded) PlaybackTimeline(state.positionMs, state.durationMs) else null
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
@@ -342,23 +345,31 @@ internal fun OnAirCard(
                 }
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    text = if (state.isPlaying) "PLAYING NOW" else "LIVE FROM THE STUDIO",
+                    text = when {
+                        state.isPlaying -> "PLAYING NOW"
+                        showDemo -> "LIVE FROM THE STUDIO"
+                        else -> "SELECTED AUDIO"
+                    },
                     style = MaterialTheme.typography.labelMedium,
                     color = if (state.isPlaying) AtnGreen else AtnMuted,
                 )
             }
             Spacer(Modifier.height(18.dp))
             Text(
-                text = "The Truth\nwith Buck Cannon",
-                style = MaterialTheme.typography.displayMedium,
+                text = if (showDemo) "The Truth\nwith Buck Cannon" else state.title,
+                style = if (showDemo) MaterialTheme.typography.displayMedium else MaterialTheme.typography.titleLarge,
                 color = AtnCream,
+                maxLines = if (showDemo) Int.MAX_VALUE else 3,
+                overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.height(10.dp))
-            Text(
-                text = "Buck has opinions. The Standards Department has a headache.",
-                style = MaterialTheme.typography.bodyLarge,
-                color = AtnMuted,
-            )
+            if (showDemo) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = "Buck has opinions. The Standards Department has a headache.",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = AtnMuted,
+                )
+            }
             Spacer(Modifier.height(20.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -382,11 +393,7 @@ internal fun OnAirCard(
                 Spacer(Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (state.loaded) {
-                            "${formatTime(state.positionMs)} / ${formatTime(state.durationMs)}"
-                        } else {
-                            "EPISODE 001 · DEMO"
-                        },
+                        text = timeline?.label(::formatTime) ?: "EPISODE 001 · DEMO",
                         style = MaterialTheme.typography.labelMedium,
                         color = AtnCream,
                     )
@@ -399,17 +406,19 @@ internal fun OnAirCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(AtnSurfaceRaised)
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                ) {
-                    Text(
-                        text = "EXPLICIT",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = AtnGreen,
-                    )
+                if (showDemo) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(AtnSurfaceRaised)
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            text = "EXPLICIT",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = AtnGreen,
+                        )
+                    }
                 }
             }
             if (state.hasError) {
@@ -422,21 +431,18 @@ internal fun OnAirCard(
                 )
             }
             if (state.loaded) {
-                Spacer(Modifier.height(14.dp))
-                val progress = if (state.durationMs > 0L) {
-                    (state.positionMs.toFloat() / state.durationMs.toFloat()).coerceIn(0f, 1f)
-                } else {
-                    0f
+                timeline?.progressFraction?.let { progress ->
+                    Spacer(Modifier.height(14.dp))
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp)),
+                        color = AtnRed,
+                        trackColor = AtnSurfaceRaised,
+                    )
                 }
-                LinearProgressIndicator(
-                    progress = { progress },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(2.dp)),
-                    color = AtnRed,
-                    trackColor = AtnSurfaceRaised,
-                )
                 if (state.isBuffering) {
                     Spacer(Modifier.height(8.dp))
                     Text(

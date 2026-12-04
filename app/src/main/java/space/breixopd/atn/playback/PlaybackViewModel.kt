@@ -22,6 +22,10 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
 
+internal const val ATN_DEMO_MEDIA_ID = "atn-demo-001"
+private const val DEMO_TITLE = "The Truth with Buck Cannon"
+private const val DEMO_SUBTITLE = "Episode 001 · The War on Christmas Lights"
+
 data class PlaybackUiState(
     val connected: Boolean = false,
     val isPlaying: Boolean = false,
@@ -29,11 +33,35 @@ data class PlaybackUiState(
     val playWhenReady: Boolean = false,
     val durationMs: Long = 0L,
     val positionMs: Long = 0L,
-    val title: String = "The Truth with Buck Cannon",
-    val subtitle: String = "Episode 001 · The War on Christmas Lights",
+    val title: String = DEMO_TITLE,
+    val subtitle: String = DEMO_SUBTITLE,
     val loaded: Boolean = false,
     val hasError: Boolean = false,
+    val mediaId: String? = null,
 )
+
+internal val PlaybackUiState.showsDemoCard: Boolean
+    get() = !loaded || mediaId == ATN_DEMO_MEDIA_ID
+
+internal fun PlaybackUiState.withActiveMedia(
+    mediaId: String?,
+    title: CharSequence?,
+    subtitle: CharSequence?,
+): PlaybackUiState {
+    if (mediaId == null) {
+        return copy(loaded = false, mediaId = null, title = DEMO_TITLE, subtitle = DEMO_SUBTITLE)
+    }
+    val demo = mediaId == ATN_DEMO_MEDIA_ID
+    return copy(
+        mediaId = mediaId,
+        loaded = true,
+        title = title.displayTextOr(if (demo) DEMO_TITLE else "Current audio"),
+        subtitle = subtitle.displayTextOr(if (demo) DEMO_SUBTITLE else "Selected audio"),
+    )
+}
+
+private fun CharSequence?.displayTextOr(fallback: String): String =
+    this?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: fallback
 
 class PlaybackViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -78,18 +106,14 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
             _state.update {
                 it.copy(
                     isBuffering = playbackState == Player.STATE_BUFFERING,
-                    loaded = controller?.currentMediaItem != null,
                 )
             }
             updateProgress()
         }
 
-        override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
-            _state.update {
-                it.copy(
-                    title = mediaMetadata.title?.toString() ?: it.title,
-                    subtitle = mediaMetadata.albumTitle?.toString() ?: it.subtitle,
-                )
+        override fun onEvents(player: Player, events: Player.Events) {
+            if (events.containsAny(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_MEDIA_METADATA_CHANGED)) {
+                updateActiveMedia(player)
             }
         }
     }
@@ -102,6 +126,7 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
                         controller = connectedController
                         connectedController.addListener(listener)
                         _state.update { it.copy(connected = true) }
+                        updateActiveMedia(connectedController)
                         updateProgress()
                         pendingRequest?.let { request ->
                             pendingRequest = null
@@ -116,11 +141,11 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
     fun playDemo() {
         play(
             PlayRequest(
-                mediaId = DEMO_ID,
+                mediaId = ATN_DEMO_MEDIA_ID,
                 uri = DEMO_URI,
-                title = "The Truth with Buck Cannon",
+                title = DEMO_TITLE,
                 artist = "ATN Radio",
-                subtitle = "Episode 001 · The War on Christmas Lights",
+                subtitle = DEMO_SUBTITLE,
             ),
         )
     }
@@ -156,12 +181,9 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
         }
 
         _state.update {
-            it.copy(
-                title = request.title,
-                subtitle = request.subtitle,
+            it.withActiveMedia(request.mediaId, request.title, request.subtitle).copy(
                 positionMs = 0L,
                 durationMs = 0L,
-                loaded = true,
                 hasError = false,
             )
         }
@@ -223,6 +245,19 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    private fun updateActiveMedia(player: Player) {
+        val item = player.currentMediaItem
+        val itemMetadata = item?.mediaMetadata
+        val sessionMetadata = player.mediaMetadata
+        _state.update {
+            it.withActiveMedia(
+                mediaId = item?.mediaId,
+                title = itemMetadata?.title?.takeIf { value -> value.isNotBlank() } ?: sessionMetadata.title,
+                subtitle = itemMetadata?.albumTitle?.takeIf { value -> value.isNotBlank() } ?: sessionMetadata.albumTitle,
+            )
+        }
+    }
+
     private fun updateProgress() {
         val player = controller ?: return
         _state.update {
@@ -232,7 +267,6 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
                 isPlaying = player.isPlaying,
                 playWhenReady = player.playWhenReady,
                 isBuffering = player.playbackState == Player.STATE_BUFFERING,
-                loaded = player.currentMediaItem != null,
             )
         }
     }
@@ -247,7 +281,6 @@ class PlaybackViewModel(application: Application) : AndroidViewModel(application
     }
 
     private companion object {
-        const val DEMO_ID = "atn-demo-001"
         const val DEMO_URI = "asset:///demo/atn_demo.mp3"
     }
 }
