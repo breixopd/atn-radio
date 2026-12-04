@@ -46,12 +46,8 @@ jobs:
           emulator-options: '-no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim -accel on'
           disable-animations: true
           script: |
-            set -eu
-            sdk="$(adb shell getprop ro.build.version.sdk | tr -d '\r')"
-            abi="$(adb shell getprop ro.product.cpu.abi | tr -d '\r')"
-            printf 'ATN fixture Android API %s, ABI %s\n' "$sdk" "$abi"
-            test "$sdk" = 35
-            test "$abi" = x86_64
+            adb shell getprop ro.build.version.sdk | tr -d '\r' | grep -Fx 35
+            adb shell getprop ro.product.cpu.abi | tr -d '\r' | grep -Fx x86_64
             adb install -t app/build/outputs/apk/debug/app-debug.apk
             adb install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
             adb shell am instrument -w -r -e class 'space.breixopd.atn.ui.LivePlaybackAccessibilityTest#activeLocalAudioShowsItsTitleWithoutDemoCopyOrRating,space.breixopd.atn.ui.LivePlaybackTimelineTest#durationArrivalKeepsTheSelectedTitleAndBufferingFeedback' space.breixopd.atn.test/androidx.test.runner.AndroidJUnitRunner > "$RUNNER_TEMP/atn-live-instrumentation.txt"
