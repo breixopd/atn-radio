@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -161,6 +162,7 @@ fun AtnApp() {
                     state = playbackState,
                     latestShow = generatedShows.firstOrNull(),
                     onPlayPause = playbackViewModel::togglePlayPause,
+                    onRetry = playbackViewModel::retryPlayback,
                     onPlayLatest = { show ->
                         playbackViewModel.playFile(
                             file = show.audioFile,
@@ -244,6 +246,7 @@ private fun LiveScreen(
     state: PlaybackUiState,
     latestShow: GeneratedShow?,
     onPlayPause: () -> Unit,
+    onRetry: (String) -> Unit,
     onPlayLatest: (GeneratedShow) -> Unit,
 ) {
     LazyColumn(
@@ -254,7 +257,7 @@ private fun LiveScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         item { StationMasthead() }
-        item { OnAirCard(state = state, onPlayPause = onPlayPause) }
+        item { OnAirCard(state = state, onRetry = onRetry, onPlayPause = onPlayPause) }
         if (latestShow != null) {
             item {
                 LatestShowCard(show = latestShow, onPlay = { onPlayLatest(latestShow) })
@@ -318,9 +321,13 @@ private fun StationMasthead() {
 @Composable
 internal fun OnAirCard(
     state: PlaybackUiState,
+    onRetry: (String) -> Unit = {},
     onPlayPause: () -> Unit,
 ) {
     val canPause = state.isPlaying || (state.isBuffering && state.playWhenReady)
+    val showRetry = state.hasError && !canPause
+    val retryId = state.failedMediaId?.takeIf { it == state.mediaId }
+    val controlsEnabled = !showRetry || retryId != null
     val showDemo = state.showsDemoCard
     val timeline = if (state.loaded) PlaybackTimeline(state.positionMs, state.durationMs) else null
     Card(
@@ -379,13 +386,23 @@ internal fun OnAirCard(
                     modifier = Modifier
                         .size(62.dp)
                         .clip(RoundedCornerShape(31.dp))
-                        .background(AtnRed)
-                        .clickable(role = Role.Button, onClick = onPlayPause),
+                        .background(if (controlsEnabled) AtnRed else AtnSurfaceRaised)
+                        .clickable(enabled = controlsEnabled, role = Role.Button) {
+                            if (showRetry) retryId?.let(onRetry) else onPlayPause()
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = if (canPause) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                        contentDescription = if (canPause) "Pause" else "Play",
+                        imageVector = when {
+                            canPause -> Icons.Filled.Pause
+                            showRetry -> Icons.Filled.Refresh
+                            else -> Icons.Filled.PlayArrow
+                        },
+                        contentDescription = when {
+                            canPause -> "Pause"
+                            showRetry -> "Retry"
+                            else -> "Play"
+                        },
                         tint = AtnCream,
                         modifier = Modifier.size(36.dp),
                     )
@@ -424,7 +441,11 @@ internal fun OnAirCard(
             if (state.hasError) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "Couldn’t play this audio. Tap Play to try again.",
+                    text = when {
+                        retryId == null -> "Can’t retry this audio. Choose it again."
+                        showRetry -> "Couldn’t play this audio. Tap Retry to try again."
+                        else -> "Couldn’t play this audio."
+                    },
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     style = MaterialTheme.typography.labelMedium,
                     color = AtnCream,
